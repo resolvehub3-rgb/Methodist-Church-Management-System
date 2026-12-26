@@ -165,10 +165,7 @@ export function DownloadView() {
         </section>
 
         <footer className="text-center text-xs text-[#777381] pb-4">
-          Nazareth Church System · Authorized church administrators can sign in at{' '}
-          <a href="/" className="font-semibold text-[#4D2380] hover:text-[#D9A91F]">
-            nazos-one.vercel.app
-          </a>
+          Designed &amp; Built By <span className="font-bold text-[#35145E]">SamTeck Digital Limited</span>
         </footer>
       </main>
     </div>
