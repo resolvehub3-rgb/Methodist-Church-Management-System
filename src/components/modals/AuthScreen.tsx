@@ -215,7 +215,7 @@ export function AuthScreen({
               ? 'Enter your real church name and administrator details to initialize your database.'
               : mode === 'login'
                 ? supabaseConfigured
-                  ? 'Sign in with your Supabase administrator account.'
+                  ? 'Sign in with your credentials to access the administrator dashboard.'
                   : 'Supabase keys are not yet detected in this runtime. You can enter the clean workspace now and connect Supabase in Settings.'
                 : mode === 'signup'
                   ? 'Create the first administrator account. Registration locks permanently right after setup.'
