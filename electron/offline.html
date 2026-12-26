@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';" />
+    <title>Offline — Nazareth Church System</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f7f5fa;
+        color: #292333;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        padding: 24px;
+      }
+      .card {
+        width: 100%;
+        max-width: 440px;
+        background: #ffffff;
+        border: 1px solid #e8e4ed;
+        border-radius: 20px;
+        padding: 36px 32px;
+        text-align: center;
+        box-shadow: 0 8px 30px rgba(53, 20, 94, 0.08);
+      }
+      .logo {
+        width: 84px;
+        height: 84px;
+        object-fit: contain;
+        margin: 0 auto 18px;
+        display: block;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        color: #35145e;
+      }
+      .badge {
+        display: inline-block;
+        margin-top: 10px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: #fdf6e3;
+        color: #8f6d0d;
+        border: 1px solid #f0d78c;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      p {
+        margin: 14px 0 0;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #777381;
+      }
+      button {
+        margin-top: 24px;
+        width: 100%;
+        height: 44px;
+        border: none;
+        border-radius: 12px;
+        background: #35145e;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease;
+      }
+      button:hover { background: #4d2380; }
+      button:disabled { opacity: 0.65; cursor: wait; }
+      .note {
+        margin-top: 16px;
+        font-size: 12px;
+        color: #8e8999;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="./icon.png" alt="The Methodist Church Ghana" />
+      <h1>Nazareth Church System</h1>
+      <span class="badge">No Internet Connection</span>
+      <p>
+        Unable to reach the church management server right now. Check your internet connection and retry.
+        Your church records remain safely stored in the cloud database.
+      </p>
+      <button id="retry-btn" type="button">Retry Connection</button>
+      <div class="note">Desktop records and pending checks will resume automatically once connected.</div>
+    </main>
+    <script>
+      const btn = document.getElementById('retry-btn');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = 'Reconnecting...';
+        try {
+          if (window.nazarethDesktop && typeof window.nazarethDesktop.reloadApp === 'function') {
+            await window.nazarethDesktop.reloadApp();
+          } else {
+            window.location.reload();
+          }
+        } catch {
+          btn.disabled = false;
+          btn.textContent = 'Retry Connection';
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,55 @@
+appId: com.nazarethchurch.system
+productName: Nazareth Church System
+copyright: Copyright © 2026 Nazareth Church System
+
+directories:
+  buildResources: build
+  output: release
+
+extraMetadata:
+  name: nazareth-church-system
+  version: 1.0.0
+  description: Nazareth Church System for Windows — Church administration, member care, giving, attendance, ministries, and reporting.
+  main: electron/main.cjs
+  author: Nazareth Church System
+
+# Bundle strictly desktop runtime files and compiled frontend output.
+# Never include .env files, service-role keys, server.ts, database SQL, or local JSON stores.
+files:
+  - electron/**/*
+  - dist/**/*
+  - '!dist/**/*.map'
+  - '!**/.env*'
+  - '!server.ts'
+  - '!api/**'
+  - '!data/**'
+  - '!supabase/**'
+  - '!docs/**'
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: Nazareth-Church-System-Setup.exe
+  publisherName: Nazareth Church System
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Nazareth Church System
+  uninstallDisplayName: Nazareth Church System
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  artifactName: Nazareth-Church-System-Setup.exe

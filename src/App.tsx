@@ -10,6 +10,7 @@ import { ToastStack, type ToastItem } from './components/ui/Toast';
 import { AttendanceView } from './components/views/AttendanceView';
 import { DashboardView } from './components/views/DashboardView';
 import { DonationsView } from './components/views/DonationsView';
+import { DownloadView } from './components/views/DownloadView';
 import { EventsView } from './components/views/EventsView';
 import { MembersView } from './components/views/MembersView';
 import { MinistriesView } from './components/views/MinistriesView';
@@ -25,6 +26,10 @@ import type { GraceHubStore, Member, MemberStatus, NavSection } from './types/gr
 import { computeDashboardKPIs } from './utils/analytics';
 
 export default function App() {
+  const isPublicDownloadPage =
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/download';
+
   const [store, setStore] = useState<GraceHubStore | null>(null);
   const [supabaseConfigured, setSupabaseConfigured] = useState(isSupabaseConfigured);
   const [loadError, setLoadError] = useState('');
@@ -80,6 +85,7 @@ export default function App() {
 
   // Monitor real Supabase Auth session when configured
   useEffect(() => {
+    if (isPublicDownloadPage) return;
     if (!isSupabaseConfigured || !supabase) {
       setAuthReady(true);
       return;
@@ -116,6 +122,7 @@ export default function App() {
   }, [bootSpinning]);
 
   useEffect(() => {
+    if (isPublicDownloadPage) return;
     if (!authReady) return;
     if (isSupabaseConfigured && !hasSession) return;
     loadStore();
@@ -171,6 +178,10 @@ export default function App() {
     setSignedOut(false);
     notify(`Workspace ready for ${input.churchName}.`, 'success');
   };
+
+  if (isPublicDownloadPage) {
+    return <DownloadView />;
+  }
 
   if (!authReady || bootSpinning) {
     return <ChurchLogoLoader fullScreen label={loaderLabel} />;
