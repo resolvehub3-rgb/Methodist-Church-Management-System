@@ -1,0 +1,507 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Sidebar } from './components/layout/Sidebar';
+import { Topbar } from './components/layout/Topbar';
+import { AuthScreen } from './components/modals/AuthScreen';
+import { CheckInKioskModal } from './components/modals/CheckInKioskModal';
+import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
+import { MemberModal } from './components/modals/MemberModal';
+import { ToastStack, type ToastItem } from './components/ui/Toast';
+import { AttendanceView } from './components/views/AttendanceView';
+import { DashboardView } from './components/views/DashboardView';
+import { DonationsView } from './components/views/DonationsView';
+import { EventsView } from './components/views/EventsView';
+import { MembersView } from './components/views/MembersView';
+import { MinistriesView } from './components/views/MinistriesView';
+import { PrayerRequestsView } from './components/views/PrayerRequestsView';
+import { ReportsView } from './components/views/ReportsView';
+import { SermonsView } from './components/views/SermonsView';
+import { SettingsView } from './components/views/SettingsView';
+import { VolunteersView } from './components/views/VolunteersView';
+import { api, subscribeToRealtime, type BiometricKioskEventPayload } from './lib/api';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { NeedsChurchSetupError } from './lib/supabaseAdapter';
+import type { GraceHubStore, Member, MemberStatus, NavSection } from './types/gracehub';
+import { computeDashboardKPIs } from './utils/analytics';
+
+export default function App() {
+  const [store, setStore] = useState<GraceHubStore | null>(null);
+  const [supabaseConfigured, setSupabaseConfigured] = useState(isSupabaseConfigured);
+  const [loadError, setLoadError] = useState('');
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [hasSession, setHasSession] = useState(false);
+  const [needsChurchSetup, setNeedsChurchSetup] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+
+  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [selectedMemberProfile, setSelectedMemberProfile] = useState<Member | null>(null);
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [seriesModalOpen, setSeriesModalOpen] = useState(false);
+  const [kioskOpen, setKioskOpen] = useState(false);
+  const [latestKioskEvent, setLatestKioskEvent] = useState<BiometricKioskEventPayload | null>(null);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const notify = useCallback((message: string, variant: ToastItem['variant'] = 'success') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, message, variant }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  const loadStore = useCallback(async () => {
+    if (isSupabaseConfigured && !hasSession) {
+      return;
+    }
+    try {
+      const res = await api.getStore();
+      setStore(res.store);
+      setSupabaseConfigured(res.supabaseConfigured);
+      setNeedsChurchSetup(false);
+      setLoadError('');
+    } catch (err) {
+      if (err instanceof NeedsChurchSetupError) {
+        setNeedsChurchSetup(true);
+        setLoadError('');
+      } else {
+        setLoadError(err instanceof Error ? err.message : 'Unable to reach Nazareth server.');
+      }
+    }
+  }, [hasSession]);
+
+  // Monitor real Supabase Auth session when configured
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setHasSession(Boolean(data.session));
+      setAuthReady(true);
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setHasSession(Boolean(session));
+      if (!session) {
+        setStore(null);
+        setNeedsChurchSetup(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (isSupabaseConfigured && !hasSession) return;
+    loadStore();
+    const unsubscribe = subscribeToRealtime(
+      () => {
+        loadStore();
+      },
+      (payload) => {
+        setLatestKioskEvent(payload);
+      },
+    );
+    return unsubscribe;
+  }, [authReady, hasSession, loadStore]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [activeSection]);
+
+  // Global Cmd/Ctrl + K shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleToggleSidebar = () => {
+    if (window.innerWidth < 1024) {
+      setMobileMenuOpen((v) => !v);
+    } else {
+      setSidebarCollapsed((v) => !v);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut();
+      setHasSession(false);
+      setStore(null);
+    } else {
+      setSignedOut(true);
+    }
+  };
+
+  const handleSetupChurch = async (input: { churchName: string; fullName: string; phone?: string }) => {
+    const initialized = await api.setupChurchWorkspace(input);
+    setStore(initialized);
+    setNeedsChurchSetup(false);
+    setSignedOut(false);
+    notify(`Workspace ready for ${input.churchName}.`, 'success');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F5FA]">
+        <div className="h-10 w-10 rounded-full border-4 border-[#E8E4ED] border-t-[#35145E] animate-spin" />
+      </div>
+    );
+  }
+
+  if ((isSupabaseConfigured && !hasSession) || needsChurchSetup || signedOut) {
+    return (
+      <>
+        <AuthScreen
+          supabaseConfigured={supabaseConfigured}
+          needsChurchSetup={needsChurchSetup}
+          defaultEmail={store?.currentUser.email || ''}
+          onLocalEnter={() => {
+            setSignedOut(false);
+          }}
+          onAuthenticated={() => {
+            setSignedOut(false);
+            setHasSession(true);
+            loadStore();
+          }}
+          onSetupChurch={handleSetupChurch}
+        />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
+
+  if (loadError && !store) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F5FA] p-6">
+        <div className="bg-white rounded-2xl border border-[#E8E4ED] p-8 max-w-md text-center shadow-sm">
+          <h1 className="font-display text-xl font-bold text-[#35145E]">Unable to Load Nazareth</h1>
+          <p className="text-sm text-[#777381] mt-2">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadStore}
+            className="mt-5 h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold"
+          >
+            Retry Connection
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!store) {
+    return (
+      <div className="min-h-screen flex bg-[#F7F5FA]">
+        <div className="hidden lg:block w-[244px] bg-[#35145E] shrink-0" />
+        <div className="flex-1 p-6 space-y-5">
+          <div className="h-12 w-72 bg-[#E8E4ED] rounded-xl animate-pulse" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-24 bg-white rounded-2xl border border-[#E8E4ED] animate-pulse" />
+            ))}
+          </div>
+          <div className="h-80 bg-white rounded-2xl border border-[#E8E4ED] animate-pulse" />
+        </div>
+      </div>
+    );
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const kpis = computeDashboardKPIs(store, today);
+
+  const handleSaveMember = async (payload: Record<string, unknown>, id?: string) => {
+    if (id) {
+      const res = await api.updateMember(id, payload);
+      setStore(res.store);
+      notify('Member profile updated.', 'success');
+    } else {
+      const res = await api.createMember(payload);
+      setStore(res.store);
+      notify('New member registered successfully.', 'success');
+    }
+  };
+
+  const handleOpenMemberProfile = (member: Member) => {
+    setSelectedMemberProfile(member);
+    setActiveSection('members');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F7F5FA] text-[#292333]">
+      <Sidebar
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        membersCount={kpis.totalMembers}
+        upcomingEventsCount={kpis.upcomingEventsCount}
+        prayerRequestsCount={kpis.activePrayerRequestsCount}
+        currentUser={store.currentUser}
+        onSignOut={handleSignOut}
+      />
+
+      <div className={`min-h-screen flex flex-col transition-[padding-left] duration-200 ${sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-[244px]'}`}>
+        <Topbar
+          onToggleSidebar={handleToggleSidebar}
+          onOpenSearch={() => setSearchOpen(true)}
+          onAddMember={() => {
+            setEditingMember(null);
+            setMemberModalOpen(true);
+          }}
+          currentUser={store.currentUser}
+          notifications={store.notifications}
+          onMarkAllRead={async () => {
+            const res = await api.markAllNotificationsRead();
+            setStore(res.store);
+          }}
+          onMarkNotificationRead={async (id) => {
+            const res = await api.markNotificationRead(id);
+            setStore(res.store);
+          }}
+          onNavigate={setActiveSection}
+          onSignOut={handleSignOut}
+        />
+
+        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
+          {activeSection === 'dashboard' && (
+            <DashboardView
+              store={store}
+              onNavigate={setActiveSection}
+              onOpenAddMember={() => {
+                setEditingMember(null);
+                setMemberModalOpen(true);
+              }}
+              onOpenMemberProfile={handleOpenMemberProfile}
+              onOpenAddEvent={() => {
+                setActiveSection('events');
+                setEventModalOpen(true);
+              }}
+              onPlanSermonSeries={() => {
+                setActiveSection('sermons');
+                setSeriesModalOpen(true);
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'members' && (
+            <MembersView
+              store={store}
+              selectedMember={selectedMemberProfile}
+              onSelectMember={setSelectedMemberProfile}
+              onOpenAdd={() => {
+                setEditingMember(null);
+                setMemberModalOpen(true);
+              }}
+              onOpenEdit={(m) => {
+                setEditingMember(m);
+                setMemberModalOpen(true);
+              }}
+              onUpdateStatus={async (id: string, status: MemberStatus) => {
+                const res = await api.updateMember(id, { status });
+                setStore(res.store);
+                notify(`Member marked as ${status}.`, 'info');
+              }}
+              onDelete={async (id: string) => {
+                const res = await api.deleteMember(id);
+                setStore(res.store);
+                notify('Member removed.', 'info');
+              }}
+              onImportCSV={async (rows) => {
+                const res = await api.importMembers(rows as Record<string, unknown>[]);
+                setStore(res.store);
+                return res.count;
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'ministries' && (
+            <MinistriesView
+              store={store}
+              onCreate={async (p) => { setStore((await api.createMinistry(p)).store); }}
+              onUpdate={async (id, p) => { setStore((await api.updateMinistry(id, p)).store); }}
+              onDelete={async (id) => {
+                setStore((await api.deleteMinistry(id)).store);
+                notify('Ministry removed.', 'info');
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'events' && (
+            <EventsView
+              store={store}
+              addModalOpen={eventModalOpen}
+              onSetAddModalOpen={setEventModalOpen}
+              onCreate={async (p) => { setStore((await api.createEvent(p)).store); }}
+              onUpdate={async (id, p) => { setStore((await api.updateEvent(id, p)).store); }}
+              onDelete={async (id) => {
+                setStore((await api.deleteEvent(id)).store);
+                notify('Event deleted.', 'info');
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'donations' && (
+            <DonationsView
+              store={store}
+              onCreateDonation={async (p) => { setStore((await api.createDonation(p)).store); }}
+              onVerifyDonation={async (id, status) => { setStore((await api.verifyDonation(id, status)).store); }}
+              onCreateExpense={async (p) => { setStore((await api.createExpense(p)).store); }}
+              onCreatePledge={async (p) => { setStore((await api.createPledge(p)).store); }}
+              onRecordPledgePayment={async (id, amount) => {
+                setStore((await api.recordPledgePayment(id, amount)).store);
+                notify('Pledge payment logged.', 'success');
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'attendance' && (
+            <AttendanceView
+              store={store}
+              onRecord={async (p) => { setStore((await api.recordAttendance(p)).store); }}
+              onCreateSession={async (p) => { setStore((await api.createAttendanceSession(p)).store); }}
+              onCloseSession={async (id) => { setStore((await api.closeAttendanceSession(id)).store); }}
+              onActivateSession={async (id) => { setStore((await api.activateAttendanceSession(id)).store); }}
+              onManualCheckIn={async (sessionId, memberId, status) => {
+                const res = await api.recordManualSessionCheckIn(sessionId, memberId, status);
+                setStore(res.store);
+                return { status: res.status, originalCheckedInAt: res.originalCheckedInAt };
+              }}
+              onUpdateEntryStatus={async (entryId, status) => {
+                setStore((await api.updateAttendanceEntryStatus(entryId, status)).store);
+              }}
+              onRegisterDevice={async (payload) => {
+                const res = await api.registerBiometricDevice(payload);
+                await loadStore();
+                return res;
+              }}
+              onRevokeDevice={async (deviceId) => {
+                await api.revokeBiometricDevice(deviceId);
+                await loadStore();
+              }}
+              onOpenKiosk={() => setKioskOpen(true)}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'prayer-requests' && (
+            <PrayerRequestsView
+              store={store}
+              onCreate={async (p) => { setStore((await api.createPrayerRequest(p)).store); }}
+              onUpdate={async (id, p) => { setStore((await api.updatePrayerRequest(id, p)).store); }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'sermons' && (
+            <SermonsView
+              store={store}
+              seriesModalOpen={seriesModalOpen}
+              onSetSeriesModalOpen={setSeriesModalOpen}
+              onCreateSeries={async (p) => { setStore((await api.createSermonSeries(p)).store); }}
+              onCreateSermon={async (p) => { setStore((await api.createSermon(p)).store); }}
+              onUpdateSermon={async (id, p) => { setStore((await api.updateSermon(id, p)).store); }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'volunteers' && (
+            <VolunteersView
+              store={store}
+              onCreateVolunteer={async (p) => { setStore((await api.createVolunteer(p)).store); }}
+              onCreateAssignment={async (p) => { setStore((await api.createAssignment(p)).store); }}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <ReportsView store={store} onNotify={notify} />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsView
+              store={store}
+              onUpdateSettings={async (p) => { setStore((await api.updateSettings(p)).store); }}
+              onAddBranch={async (p) => { setStore((await api.addBranch(p)).store); }}
+              onUpdateProfile={async (p) => { setStore((await api.updateProfile(p)).store); }}
+              onInviteUser={async (p) => { setStore((await api.inviteUser(p)).store); }}
+              onNotify={notify}
+            />
+          )}
+        </main>
+      </div>
+
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        store={store}
+        onNavigate={setActiveSection}
+        onSelectMember={handleOpenMemberProfile}
+      />
+
+      <MemberModal
+        open={memberModalOpen}
+        onClose={() => {
+          setMemberModalOpen(false);
+          setEditingMember(null);
+        }}
+        editingMember={editingMember}
+        ministries={store.ministries.map((m) => m.name)}
+        branches={store.churchSettings.branches.map((b) => b.name)}
+        biometricDevices={store.biometricDevices}
+        biometricEnrollments={store.biometricEnrollments}
+        onSubmit={handleSaveMember}
+        onInitiateEnrollment={async (payload) => {
+          await api.initiateBiometricEnrollment(payload);
+          await loadStore();
+        }}
+        onRevokeEnrollment={async (memberId) => {
+          await api.revokeBiometricEnrollment(memberId);
+          await loadStore();
+        }}
+        onNotify={notify}
+      />
+
+      <CheckInKioskModal
+        open={kioskOpen}
+        onClose={() => setKioskOpen(false)}
+        activeSession={store.attendanceSessions.find((s) => s.churchArea === 'Main Church' && s.sessionStatus === 'Active') ?? null}
+        devices={store.biometricDevices}
+        latestEvent={latestKioskEvent}
+        churchName={store.churchSettings.churchName || 'Nazareth'}
+      />
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}
