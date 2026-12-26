@@ -22,49 +22,66 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-const DATA_DIR = path.resolve(__dirname, 'data');
+const isVercel = Boolean(process.env.VERCEL);
+const BUNDLED_STORE_PATH = path.resolve(__dirname, 'data', 'gracehub-store.json');
+const DATA_DIR = isVercel ? '/tmp/nazareth-data' : path.resolve(__dirname, 'data');
 const STORE_PATH = path.resolve(DATA_DIR, 'gracehub-store.json');
 
 // SSE real-time connected clients
 const sseClients = new Set<Response>();
 
+function normalizeStore(parsed: GraceHubStore): GraceHubStore {
+  return {
+    ...createEmptyStore(),
+    ...parsed,
+    biometricDevices: Array.isArray(parsed.biometricDevices) ? parsed.biometricDevices : [],
+    biometricEnrollments: Array.isArray(parsed.biometricEnrollments) ? parsed.biometricEnrollments : [],
+    attendanceSessions: Array.isArray(parsed.attendanceSessions) ? parsed.attendanceSessions : [],
+    attendanceEntries: Array.isArray(parsed.attendanceEntries) ? parsed.attendanceEntries : [],
+    attendanceDeviceEvents: Array.isArray(parsed.attendanceDeviceEvents) ? parsed.attendanceDeviceEvents : [],
+  };
+}
+
 function ensureDataFile(): GraceHubStore {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(STORE_PATH)) {
-    const empty = createEmptyStore();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
-    return empty;
-  }
   try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(STORE_PATH)) {
+      if (isVercel && fs.existsSync(BUNDLED_STORE_PATH)) {
+        const bundled = JSON.parse(fs.readFileSync(BUNDLED_STORE_PATH, 'utf8')) as GraceHubStore;
+        const normalized = normalizeStore(bundled);
+        fs.writeFileSync(STORE_PATH, JSON.stringify(normalized, null, 2), 'utf8');
+        return normalized;
+      }
+      const empty = createEmptyStore();
+      fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
+      return empty;
+    }
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as GraceHubStore;
     if (!parsed || !Array.isArray(parsed.members) || !Array.isArray(parsed.donations)) {
       throw new Error('Invalid store format');
     }
-    return {
-      ...createEmptyStore(),
-      ...parsed,
-      biometricDevices: Array.isArray(parsed.biometricDevices) ? parsed.biometricDevices : [],
-      biometricEnrollments: Array.isArray(parsed.biometricEnrollments) ? parsed.biometricEnrollments : [],
-      attendanceSessions: Array.isArray(parsed.attendanceSessions) ? parsed.attendanceSessions : [],
-      attendanceEntries: Array.isArray(parsed.attendanceEntries) ? parsed.attendanceEntries : [],
-      attendanceDeviceEvents: Array.isArray(parsed.attendanceDeviceEvents) ? parsed.attendanceDeviceEvents : [],
-    };
+    return normalizeStore(parsed);
   } catch {
-    const empty = createEmptyStore();
-    fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
-    return empty;
+    return createEmptyStore();
   }
 }
 
 let store: GraceHubStore = ensureDataFile();
 
 function persistAndBroadcast(eventType: string, payload?: unknown): void {
-  const tempPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tempPath, STORE_PATH);
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tempPath = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tempPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tempPath, STORE_PATH);
+  } catch (err) {
+    console.warn('Unable to persist local JSON store (use Supabase for persistent storage):', err);
+  }
 
   const message = `data: ${JSON.stringify({ type: eventType, payload, timestamp: new Date().toISOString() })}\n\n`;
   for (const client of sseClients) {
@@ -264,7 +281,7 @@ const assignmentSchema = z.object({
   status: z.enum(['Assigned', 'Confirmed', 'Completed']).default('Assigned'),
 });
 
-async function startServer(): Promise<void> {
+export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
@@ -2114,6 +2131,12 @@ async function startServer(): Promise<void> {
     res.send(JSON.stringify(store, null, 2));
   });
 
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  const app = createApiApp();
+
   // --- Vite dev middleware or production static files ---
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -2135,7 +2158,13 @@ async function startServer(): Promise<void> {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Nazareth server:', err);
-  process.exit(1);
-});
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (!isVercel && isMainModule) {
+  startServer().catch((err) => {
+    console.error('Failed to start Nazareth server:', err);
+    process.exit(1);
+  });
+}
