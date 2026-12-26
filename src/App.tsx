@@ -5,6 +5,7 @@ import { AuthScreen } from './components/modals/AuthScreen';
 import { CheckInKioskModal } from './components/modals/CheckInKioskModal';
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
 import { MemberModal } from './components/modals/MemberModal';
+import { ChurchLogoLoader } from './components/ui/ChurchLogoLoader';
 import { ToastStack, type ToastItem } from './components/ui/Toast';
 import { AttendanceView } from './components/views/AttendanceView';
 import { DashboardView } from './components/views/DashboardView';
@@ -31,6 +32,8 @@ export default function App() {
   const [hasSession, setHasSession] = useState(false);
   const [needsChurchSetup, setNeedsChurchSetup] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const [bootSpinning, setBootSpinning] = useState(true);
+  const [loaderLabel, setLoaderLabel] = useState('Loading Nazareth...');
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -103,6 +106,15 @@ export default function App() {
     };
   }, []);
 
+  // Ensure the church logo spinner always renders smoothly during page refresh
+  useEffect(() => {
+    if (!bootSpinning) return;
+    const timer = window.setTimeout(() => {
+      setBootSpinning(false);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [bootSpinning]);
+
   useEffect(() => {
     if (!authReady) return;
     if (isSupabaseConfigured && !hasSession) return;
@@ -160,12 +172,8 @@ export default function App() {
     notify(`Workspace ready for ${input.churchName}.`, 'success');
   };
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F7F5FA]">
-        <div className="h-10 w-10 rounded-full border-4 border-[#E8E4ED] border-t-[#35145E] animate-spin" />
-      </div>
-    );
+  if (!authReady || bootSpinning) {
+    return <ChurchLogoLoader fullScreen label={loaderLabel} />;
   }
 
   if ((isSupabaseConfigured && !hasSession) || needsChurchSetup || signedOut) {
@@ -176,9 +184,13 @@ export default function App() {
           needsChurchSetup={needsChurchSetup}
           defaultEmail={store?.currentUser.email || ''}
           onLocalEnter={() => {
+            setLoaderLabel('Signing in...');
+            setBootSpinning(true);
             setSignedOut(false);
           }}
           onAuthenticated={() => {
+            setLoaderLabel('Loading dashboard...');
+            setBootSpinning(true);
             setSignedOut(false);
             setHasSession(true);
             loadStore();
@@ -212,20 +224,7 @@ export default function App() {
   }
 
   if (!store) {
-    return (
-      <div className="min-h-screen flex bg-[#F7F5FA]">
-        <div className="hidden lg:block w-[244px] bg-[#35145E] shrink-0" />
-        <div className="flex-1 p-6 space-y-5">
-          <div className="h-12 w-72 bg-[#E8E4ED] rounded-xl animate-pulse" />
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-24 bg-white rounded-2xl border border-[#E8E4ED] animate-pulse" />
-            ))}
-          </div>
-          <div className="h-80 bg-white rounded-2xl border border-[#E8E4ED] animate-pulse" />
-        </div>
-      </div>
-    );
+    return <ChurchLogoLoader fullScreen label="Loading dashboard..." />;
   }
 
   const today = new Date().toISOString().slice(0, 10);

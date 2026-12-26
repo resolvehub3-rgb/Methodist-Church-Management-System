@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Church, Lock, Mail, Phone, ShieldCheck, User 
 import { api } from '../../lib/api';
 import { supabase } from '../../lib/supabase';
 import { GraceHubLogo } from '../layout/Sidebar';
+import { ChurchLogoLoader } from '../ui/ChurchLogoLoader';
 
 interface AuthScreenProps {
   supabaseConfigured: boolean;
@@ -167,6 +168,21 @@ export function AuthScreen({
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-[#F7F5FA]">
+      {loading && (
+        <ChurchLogoLoader
+          fullScreen
+          overlay
+          label={
+            needsChurchSetup
+              ? 'Setting up workspace...'
+              : mode === 'login'
+                ? 'Signing in...'
+                : mode === 'signup'
+                  ? 'Creating administrator account...'
+                  : 'Sending reset link...'
+          }
+        />
+      )}
       <div className="hidden lg:flex flex-col justify-between p-12 bg-[#35145E] text-white relative overflow-hidden">
         <img
           src="/src/assets/images/church_banner_sanctuary_1798291420089.jpg"
