@@ -35,7 +35,6 @@ win:
         - x64
   icon: build/icon.ico
   artifactName: Nazareth-Church-System-Setup.exe
-  publisherName: Nazareth Church System
   requestedExecutionLevel: asInvoker
 
 nsis:
