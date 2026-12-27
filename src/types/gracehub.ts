@@ -446,6 +446,33 @@ export const PAYMENT_METHODS: PaymentMethod[] = [
   'Other',
 ];
 
+export const EXPENSE_CATEGORIES: string[] = [
+  'Utilities',
+  'Electricity',
+  'Water',
+  'Internet & Phone',
+  'Fuel & Generator',
+  'Rent & Property',
+  'Building Maintenance & Repairs',
+  'Salaries & Allowances',
+  'Pastoral Support',
+  'Sound, Media & Equipment',
+  'Sanitation & Cleaning',
+  'Office Supplies & Printing',
+  'Ministry & Department Support',
+  'Welfare & Benevolence',
+  'Missions & Outreach',
+  'Events & Programs',
+  'Transport & Logistics',
+  'Music & Choir',
+  'Security',
+  'Insurance & Legal',
+  'Bank Charges & Fees',
+  'Refreshments & Hospitality',
+  'Furniture & Fixtures',
+  'Other',
+];
+
 export function hasPermission(role: UserRoleCode, perm: string): boolean {
   const perms = ROLE_PERMISSIONS[role] ?? [];
   return perms.includes('all') || perms.includes(perm);

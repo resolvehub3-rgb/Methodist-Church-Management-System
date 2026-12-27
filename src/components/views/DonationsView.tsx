@@ -1,15 +1,18 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  Check,
   CheckCircle2,
   Download,
   Loader2,
   Plus,
   Printer,
   Receipt,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
   DONATION_CATEGORIES,
+  EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
   type Donation,
   type DonationCategory,
@@ -69,7 +72,9 @@ export function DonationsView({
 
   // Expense form
   const [expTitle, setExpTitle] = useState('');
-  const [expCat, setExpCat] = useState('Utilities');
+  const [expDescription, setExpDescription] = useState('');
+  const [expCategories, setExpCategories] = useState<string[]>([]);
+  const [expCustomCategory, setExpCustomCategory] = useState('');
   const [expMethod, setExpMethod] = useState<PaymentMethod>('Bank Transfer');
   const [expAmount, setExpAmount] = useState('');
   const [expDate, setExpDate] = useState(new Date().toISOString().slice(0, 10));
@@ -126,24 +131,85 @@ export function DonationsView({
     }
   };
 
+  const allExpenseCategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const c of [...EXPENSE_CATEGORIES, ...expCategories]) {
+      const key = c.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(c);
+      }
+    }
+    return list;
+  }, [expCategories]);
+
+  const toggleExpCategory = (cat: string) => {
+    setExpCategories((prev) => {
+      const exists = prev.some((c) => c.toLowerCase() === cat.toLowerCase());
+      return exists ? prev.filter((c) => c.toLowerCase() !== cat.toLowerCase()) : [...prev, cat];
+    });
+  };
+
+  const handleAddCustomExpCategory = () => {
+    const parts = expCustomCategory
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    setExpCategories((prev) => {
+      const next = [...prev];
+      for (const p of parts) {
+        if (!next.some((c) => c.toLowerCase() === p.toLowerCase())) {
+          next.push(p);
+        }
+      }
+      return next;
+    });
+    setExpCustomCategory('');
+  };
+
   const handleCreateExpense = async (e: FormEvent) => {
     e.preventDefault();
     const amt = Number(expAmount);
     if (!expTitle.trim() || !Number.isFinite(amt) || amt <= 0) {
-      onNotify('Enter valid expense title and amount.', 'error');
+      onNotify('Enter valid expense name and amount.', 'error');
+      return;
+    }
+    const pendingCustom = expCustomCategory
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const finalCategories = [...expCategories];
+    for (const p of pendingCustom) {
+      if (!finalCategories.some((c) => c.toLowerCase() === p.toLowerCase())) {
+        finalCategories.push(p);
+      }
+    }
+    if (finalCategories.length === 0) {
+      onNotify('Select or type at least one expense category.', 'error');
+      return;
+    }
+    const joinedCategories = finalCategories.join(', ');
+    if (joinedCategories.length > 300) {
+      onNotify('Please keep selected categories under 300 characters total.', 'error');
       return;
     }
     setSavingExp(true);
     try {
       await onCreateExpense({
         title: expTitle.trim(),
-        category: expCat,
+        category: joinedCategories,
         paymentMethod: expMethod,
         amount: amt,
         date: expDate,
         approvedBy: store.currentUser.fullName,
+        notes: expDescription.trim() || undefined,
       });
       setExpTitle('');
+      setExpDescription('');
+      setExpCategories([]);
+      setExpCustomCategory('');
       setExpAmount('');
       setExpModalOpen(false);
       onNotify('Expense logged successfully.', 'success');
@@ -465,13 +531,33 @@ export function DonationsView({
                 </tr>
               ) : (
                 store.expenses.map((ex) => (
-                  <tr key={ex.id}>
-                    <td className="py-3 px-4 font-mono text-xs text-[#777381]">{ex.referenceNo}</td>
-                    <td className="py-3 px-4 font-semibold text-[#292333]">{ex.title}</td>
-                    <td className="py-3 px-4 text-[#4D2380]">{ex.category}</td>
-                    <td className="py-3 px-4 text-xs text-[#777381]">{ex.approvedBy}</td>
-                    <td className="py-3 px-4 text-xs text-[#777381] tabular-nums">{ex.date}</td>
-                    <td className="py-3 px-4 text-right font-bold text-[#9B2C3B] tabular-nums">{formatGHS(ex.amount)}</td>
+                  <tr key={ex.id} className="align-top">
+                    <td className="py-3 px-4 font-mono text-xs text-[#777381] whitespace-nowrap">{ex.referenceNo}</td>
+                    <td className="py-3 px-4 min-w-[200px]">
+                      <div className="font-semibold text-[#292333]">{ex.title}</div>
+                      {ex.notes && (
+                        <div className="text-xs text-[#777381] mt-0.5 line-clamp-2">{ex.notes}</div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex flex-wrap gap-1">
+                        {ex.category
+                          .split(',')
+                          .map((c) => c.trim())
+                          .filter(Boolean)
+                          .map((cat) => (
+                            <span
+                              key={cat}
+                              className="inline-block px-2 py-0.5 rounded-md bg-[#F7F5FA] border border-[#E8E4ED] text-[11px] font-semibold text-[#4D2380] whitespace-nowrap"
+                            >
+                              {cat}
+                            </span>
+                          ))}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-[#777381] whitespace-nowrap">{ex.approvedBy}</td>
+                    <td className="py-3 px-4 text-xs text-[#777381] tabular-nums whitespace-nowrap">{ex.date}</td>
+                    <td className="py-3 px-4 text-right font-bold text-[#9B2C3B] tabular-nums whitespace-nowrap">{formatGHS(ex.amount)}</td>
                   </tr>
                 ))
               )}
@@ -526,19 +612,187 @@ export function DonationsView({
       </Modal>
 
       {/* Expense Modal */}
-      <Modal open={expModalOpen} onClose={() => setExpModalOpen(false)} title="Log Church Expense">
+      <Modal
+        open={expModalOpen}
+        onClose={() => {
+          if (!savingExp) setExpModalOpen(false);
+        }}
+        title="Log Church Expense"
+        subtitle="Enter the expense name, description, and select or type one or more matching categories."
+        maxWidthClass="max-w-xl"
+      >
         <form onSubmit={handleCreateExpense} className="space-y-4">
-          <input required value={expTitle} onChange={(e) => setExpTitle(e.target.value)} placeholder="Expense description" className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
-          <div className="grid grid-cols-2 gap-3">
-            <input value={expCat} onChange={(e) => setExpCat(e.target.value)} placeholder="Category" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
-            <select value={expMethod} onChange={(e) => setExpMethod(e.target.value as PaymentMethod)} className="h-10 px-3 rounded-xl border border-[#E8E4ED] bg-white text-sm">
-              {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-            <input type="number" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} placeholder="Amount (GH₵)" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
-            <input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
+          <div>
+            <label htmlFor="exp-title" className="block text-xs font-semibold text-[#292333] mb-1">
+              Expense Name *
+            </label>
+            <input
+              id="exp-title"
+              required
+              value={expTitle}
+              onChange={(e) => setExpTitle(e.target.value)}
+              placeholder="e.g. Monthly ECG Electricity Bill, Choir Microphone Purchase"
+              className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm focus:outline-none focus:border-[#4D2380]"
+            />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="submit" disabled={savingExp} className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60">
+
+          <div>
+            <label htmlFor="exp-description" className="block text-xs font-semibold text-[#292333] mb-1">
+              Description
+            </label>
+            <textarea
+              id="exp-description"
+              rows={2}
+              value={expDescription}
+              onChange={(e) => setExpDescription(e.target.value)}
+              placeholder="Describe what this expense covers (vendor, period, voucher/receipt details)..."
+              className="w-full px-3 py-2 rounded-xl border border-[#E8E4ED] text-sm resize-none focus:outline-none focus:border-[#4D2380]"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label htmlFor="exp-custom-cat" className="block text-xs font-semibold text-[#292333]">
+                Categories * <span className="font-normal text-[#777381]">(select one or more, or type your own)</span>
+              </label>
+              {expCategories.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setExpCategories([])}
+                  className="text-[11px] font-semibold text-[#777381] hover:text-[#9B2C3B]"
+                >
+                  Clear ({expCategories.length})
+                </button>
+              )}
+            </div>
+
+            {expCategories.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2 p-2 rounded-xl bg-[#F7F5FA] border border-[#E8E4ED]">
+                {expCategories.map((cat) => (
+                  <span
+                    key={cat}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#35145E] text-white text-[11px] font-semibold"
+                  >
+                    {cat}
+                    <button
+                      type="button"
+                      onClick={() => toggleExpCategory(cat)}
+                      aria-label={`Remove ${cat}`}
+                      className="text-[#E2D4F4] hover:text-[#E8BD43]"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 rounded-xl border border-[#E8E4ED] bg-[#FDFCFE]">
+              {allExpenseCategories.map((cat) => {
+                const selected = expCategories.some((c) => c.toLowerCase() === cat.toLowerCase());
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleExpCategory(cat)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                      selected
+                        ? 'bg-[#35145E] text-white border-[#35145E]'
+                        : 'bg-white text-[#292333] border-[#E8E4ED] hover:border-[#4D2380] hover:text-[#4D2380]'
+                    }`}
+                  >
+                    {selected && <Check className="w-3 h-3 text-[#E8BD43]" />}
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2 mt-2">
+              <input
+                id="exp-custom-cat"
+                type="text"
+                value={expCustomCategory}
+                onChange={(e) => setExpCustomCategory(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomExpCategory();
+                  }
+                }}
+                placeholder="Type a custom category (e.g. Youth Retreat, Generator Service)"
+                className="flex-1 h-9 px-3 rounded-xl border border-[#E8E4ED] text-xs focus:outline-none focus:border-[#4D2380]"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomExpCategory}
+                className="h-9 px-3.5 rounded-xl bg-[#EFEBF6] hover:bg-[#E2D4F4] text-[#35145E] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="exp-method" className="block text-xs font-semibold text-[#292333] mb-1">
+                Payment Method
+              </label>
+              <select
+                id="exp-method"
+                value={expMethod}
+                onChange={(e) => setExpMethod(e.target.value as PaymentMethod)}
+                className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] bg-white text-sm focus:outline-none focus:border-[#4D2380]"
+              >
+                {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="exp-amount" className="block text-xs font-semibold text-[#292333] mb-1">
+                Amount (GH₵) *
+              </label>
+              <input
+                id="exp-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={expAmount}
+                onChange={(e) => setExpAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm tabular-nums focus:outline-none focus:border-[#4D2380]"
+              />
+            </div>
+            <div>
+              <label htmlFor="exp-date" className="block text-xs font-semibold text-[#292333] mb-1">
+                Date *
+              </label>
+              <input
+                id="exp-date"
+                type="date"
+                required
+                value={expDate}
+                onChange={(e) => setExpDate(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm focus:outline-none focus:border-[#4D2380]"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#E8E4ED]">
+            <button
+              type="button"
+              onClick={() => setExpModalOpen(false)}
+              disabled={savingExp}
+              className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingExp}
+              className="h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
+            >
               {savingExp && <Loader2 className="w-4 h-4 animate-spin" />}
               {savingExp ? 'Saving...' : 'Save Expense'}
             </button>

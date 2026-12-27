@@ -198,12 +198,12 @@ const donationSchema = z.object({
 
 const expenseSchema = z.object({
   title: z.string().trim().min(2).max(140),
-  category: z.string().trim().min(2).max(80),
+  category: z.string().trim().min(2).max(300),
   amount: z.number().positive().max(100_000_000),
   paymentMethod: z.enum(['Mobile Money', 'Bank Transfer', 'Cash', 'Cheque', 'Card', 'Other']),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   approvedBy: z.string().trim().min(2).max(100),
-  notes: z.string().max(400).optional(),
+  notes: z.string().max(1000).optional(),
 });
 
 const pledgeSchema = z.object({
