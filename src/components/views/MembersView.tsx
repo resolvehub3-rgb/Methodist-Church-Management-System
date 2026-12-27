@@ -5,6 +5,7 @@ import {
   Edit3,
   LayoutGrid,
   List,
+  Loader2,
   Mail,
   MapPin,
   Phone,
@@ -47,6 +48,7 @@ export function MembersView({
   const [statusFilter, setStatusFilter] = useState('Active_All');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const ministries = useMemo(() => getMinistryOptions(store.ministries), [store.ministries]);
@@ -76,16 +78,23 @@ export function MembersView({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const { valid, errors } = parseMembersCSV(text);
-    setImportErrors(errors);
-    if (valid.length > 0) {
-      const count = await onImportCSV(valid);
-      onNotify(`Imported ${count} validated member(s).`, 'success');
-    } else {
-      onNotify('No valid member rows found in CSV.', 'error');
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const { valid, errors } = parseMembersCSV(text);
+      setImportErrors(errors);
+      if (valid.length > 0) {
+        const count = await onImportCSV(valid);
+        onNotify(`Imported ${count} validated member(s).`, 'success');
+      } else {
+        onNotify('No valid member rows found in CSV.', 'error');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to upload CSV.', 'error');
+    } finally {
+      setImporting(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const memberDonations = selectedMember
@@ -124,11 +133,16 @@ export function MembersView({
           <input ref={fileRef} type="file" accept=".csv" onChange={handleFileChange} className="hidden" />
           <button
             type="button"
+            disabled={importing}
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-white border border-[#E8E4ED] text-[13px] font-semibold text-[#292333] hover:bg-[#F7F5FA]"
+            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-white border border-[#E8E4ED] text-[13px] font-semibold text-[#292333] hover:bg-[#F7F5FA] disabled:opacity-60"
           >
-            <Upload className="w-4 h-4 text-[#4D2380]" />
-            <span>Import CSV</span>
+            {importing ? (
+              <Loader2 className="w-4 h-4 text-[#4D2380] animate-spin" />
+            ) : (
+              <Upload className="w-4 h-4 text-[#4D2380]" />
+            )}
+            <span>{importing ? 'Uploading...' : 'Import CSV'}</span>
           </button>
           <button
             type="button"

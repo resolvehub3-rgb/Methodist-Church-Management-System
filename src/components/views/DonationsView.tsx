@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   Download,
+  Loader2,
   Plus,
   Printer,
   Receipt,
@@ -51,6 +52,11 @@ export function DonationsView({
   const [expModalOpen, setExpModalOpen] = useState(false);
   const [plgModalOpen, setPlgModalOpen] = useState(false);
   const [receiptDon, setReceiptDon] = useState<Donation | null>(null);
+  const [savingDon, setSavingDon] = useState(false);
+  const [savingExp, setSavingExp] = useState(false);
+  const [savingPlg, setSavingPlg] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [payingPledgeId, setPayingPledgeId] = useState<string | null>(null);
 
   // Donation form
   const [donorName, setDonorName] = useState('');
@@ -98,19 +104,26 @@ export function DonationsView({
       return;
     }
     setDonErrors({});
-    await onCreateDonation({
-      donorName: donorName.trim(),
-      category: donCat,
-      paymentMethod: donMethod,
-      amount: numericAmount,
-      date: donDate,
-      notes: donNotes.trim(),
-    });
-    setDonorName('');
-    setDonAmount('');
-    setDonNotes('');
-    setDonModalOpen(false);
-    onNotify('Donation recorded as Pending until verified by treasury.', 'info');
+    setSavingDon(true);
+    try {
+      await onCreateDonation({
+        donorName: donorName.trim(),
+        category: donCat,
+        paymentMethod: donMethod,
+        amount: numericAmount,
+        date: donDate,
+        notes: donNotes.trim(),
+      });
+      setDonorName('');
+      setDonAmount('');
+      setDonNotes('');
+      setDonModalOpen(false);
+      onNotify('Donation recorded as Pending until verified by treasury.', 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to record donation.', 'error');
+    } finally {
+      setSavingDon(false);
+    }
   };
 
   const handleCreateExpense = async (e: FormEvent) => {
@@ -120,18 +133,25 @@ export function DonationsView({
       onNotify('Enter valid expense title and amount.', 'error');
       return;
     }
-    await onCreateExpense({
-      title: expTitle.trim(),
-      category: expCat,
-      paymentMethod: expMethod,
-      amount: amt,
-      date: expDate,
-      approvedBy: store.currentUser.fullName,
-    });
-    setExpTitle('');
-    setExpAmount('');
-    setExpModalOpen(false);
-    onNotify('Expense logged successfully.', 'success');
+    setSavingExp(true);
+    try {
+      await onCreateExpense({
+        title: expTitle.trim(),
+        category: expCat,
+        paymentMethod: expMethod,
+        amount: amt,
+        date: expDate,
+        approvedBy: store.currentUser.fullName,
+      });
+      setExpTitle('');
+      setExpAmount('');
+      setExpModalOpen(false);
+      onNotify('Expense logged successfully.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to log expense.', 'error');
+    } finally {
+      setSavingExp(false);
+    }
   };
 
   const handleCreatePledge = async (e: FormEvent) => {
@@ -141,18 +161,25 @@ export function DonationsView({
       onNotify('Enter donor, project, and valid pledge amount.', 'error');
       return;
     }
-    await onCreatePledge({
-      donorName: plgDonor.trim(),
-      projectName: plgProject.trim(),
-      pledgedAmount: amt,
-      paidAmount: 0,
-      dueDate: plgDue,
-    });
-    setPlgDonor('');
-    setPlgProject('');
-    setPlgAmount('');
-    setPlgModalOpen(false);
-    onNotify('Pledge created.', 'success');
+    setSavingPlg(true);
+    try {
+      await onCreatePledge({
+        donorName: plgDonor.trim(),
+        projectName: plgProject.trim(),
+        pledgedAmount: amt,
+        paidAmount: 0,
+        dueDate: plgDue,
+      });
+      setPlgDonor('');
+      setPlgProject('');
+      setPlgAmount('');
+      setPlgModalOpen(false);
+      onNotify('Pledge created.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to create pledge.', 'error');
+    } finally {
+      setSavingPlg(false);
+    }
   };
 
   const handleExport = () => {
@@ -301,22 +328,43 @@ export function DonationsView({
                           <>
                             <button
                               type="button"
+                              disabled={verifyingId === d.id}
                               onClick={async () => {
-                                await onVerifyDonation(d.id, 'Verified');
-                                onNotify(`Verified ${d.referenceNo}. Totals updated.`, 'success');
+                                setVerifyingId(d.id);
+                                try {
+                                  await onVerifyDonation(d.id, 'Verified');
+                                  onNotify(`Verified ${d.referenceNo}. Totals updated.`, 'success');
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Unable to verify donation.', 'error');
+                                } finally {
+                                  setVerifyingId(null);
+                                }
                               }}
-                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#26A269] text-white text-xs font-semibold hover:opacity-90"
+                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#26A269] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-60"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Verify
+                              {verifyingId === d.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              {verifyingId === d.id ? 'Updating...' : 'Verify'}
                             </button>
                             <button
                               type="button"
+                              disabled={verifyingId === d.id}
                               onClick={async () => {
-                                await onVerifyDonation(d.id, 'Rejected');
-                                onNotify(`Marked ${d.referenceNo} as Rejected.`, 'info');
+                                setVerifyingId(d.id);
+                                try {
+                                  await onVerifyDonation(d.id, 'Rejected');
+                                  onNotify(`Marked ${d.referenceNo} as Rejected.`, 'info');
+                                } catch (err) {
+                                  onNotify(err instanceof Error ? err.message : 'Unable to reject donation.', 'error');
+                                } finally {
+                                  setVerifyingId(null);
+                                }
                               }}
                               aria-label="Reject donation"
-                              className="p-1.5 rounded-lg text-[#9B2C3B] hover:bg-red-50"
+                              className="p-1.5 rounded-lg text-[#9B2C3B] hover:bg-red-50 disabled:opacity-60"
                             >
                               <XCircle className="w-4 h-4" />
                             </button>
@@ -372,10 +420,21 @@ export function DonationsView({
                     {remaining > 0 && (
                       <button
                         type="button"
-                        onClick={() => onRecordPledgePayment(p.id, Math.min(remaining, 1000))}
-                        className="text-xs font-bold text-[#4D2380] hover:text-[#D9A91F]"
+                        disabled={payingPledgeId === p.id}
+                        onClick={async () => {
+                          setPayingPledgeId(p.id);
+                          try {
+                            await onRecordPledgePayment(p.id, Math.min(remaining, 1000));
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Unable to record pledge payment.', 'error');
+                          } finally {
+                            setPayingPledgeId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#4D2380] hover:text-[#D9A91F] disabled:opacity-60"
                       >
-                        + Log GH₵ 1,000
+                        {payingPledgeId === p.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                        {payingPledgeId === p.id ? 'Updating...' : '+ Log GH₵ 1,000'}
                       </button>
                     )}
                   </div>
@@ -457,8 +516,11 @@ export function DonationsView({
             <input id="don-notes" value={donNotes} onChange={(e) => setDonNotes(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" placeholder="Optional transaction note" />
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E8E4ED]">
-            <button type="button" onClick={() => setDonModalOpen(false)} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold">Cancel</button>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Transaction</button>
+            <button type="button" onClick={() => setDonModalOpen(false)} disabled={savingDon} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold disabled:opacity-60">Cancel</button>
+            <button type="submit" disabled={savingDon} className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60">
+              {savingDon && <Loader2 className="w-4 h-4 animate-spin" />}
+              {savingDon ? 'Recording...' : 'Save Transaction'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -475,7 +537,12 @@ export function DonationsView({
             <input type="number" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} placeholder="Amount (GH₵)" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
           </div>
-          <div className="flex justify-end gap-2"><button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Expense</button></div>
+          <div className="flex justify-end gap-2">
+            <button type="submit" disabled={savingExp} className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60">
+              {savingExp && <Loader2 className="w-4 h-4 animate-spin" />}
+              {savingExp ? 'Saving...' : 'Save Expense'}
+            </button>
+          </div>
         </form>
       </Modal>
 
@@ -488,7 +555,12 @@ export function DonationsView({
             <input type="number" required value={plgAmount} onChange={(e) => setPlgAmount(e.target.value)} placeholder="Pledged amount (GH₵)" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <input type="date" value={plgDue} onChange={(e) => setPlgDue(e.target.value)} className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
           </div>
-          <div className="flex justify-end gap-2"><button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Create Pledge</button></div>
+          <div className="flex justify-end gap-2">
+            <button type="submit" disabled={savingPlg} className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60">
+              {savingPlg && <Loader2 className="w-4 h-4 animate-spin" />}
+              {savingPlg ? 'Creating...' : 'Create Pledge'}
+            </button>
+          </div>
         </form>
       </Modal>
 

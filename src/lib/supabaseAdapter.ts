@@ -61,6 +61,24 @@ interface WorkspaceContext {
   currentUser: AdminUser;
 }
 
+const CONTEXT_CACHE_TTL_MS = 120_000;
+let cachedContext: { ctx: WorkspaceContext; expiresAt: number } | null = null;
+let cachedStore: GraceHubStore | null = null;
+
+export function clearSupabaseCache(): void {
+  cachedContext = null;
+  cachedStore = null;
+}
+
+function patchCachedStore(updater: (current: GraceHubStore) => GraceHubStore): Promise<GraceHubStore> {
+  if (!cachedStore) {
+    return loadSupabaseStore();
+  }
+  const next = updater(cachedStore);
+  cachedStore = next;
+  return Promise.resolve(next);
+}
+
 function requireClient() {
   if (!supabase) {
     throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
@@ -81,13 +99,28 @@ function toRoleCode(val: unknown): UserRoleCode {
   return 'church_admin';
 }
 
-async function getWorkspaceContext(): Promise<WorkspaceContext> {
+async function getWorkspaceContext(forceRefresh = false): Promise<WorkspaceContext> {
   const sb = requireClient();
-  const { data: userData, error: userError } = await sb.auth.getUser();
-  if (userError || !userData.user) {
-    throw new Error('You must be signed in to access church data.');
+  const now = Date.now();
+  if (!forceRefresh && cachedContext && cachedContext.expiresAt > now) {
+    return cachedContext.ctx;
   }
-  const user = userData.user;
+
+  // Prefer local session check first (no extra network call when cached)
+  const { data: sessionData } = await sb.auth.getSession();
+  let user = sessionData.session?.user ?? null;
+  if (!user) {
+    const { data: userData, error: userError } = await sb.auth.getUser();
+    if (userError || !userData.user) {
+      clearSupabaseCache();
+      throw new Error('You must be signed in to access church data.');
+    }
+    user = userData.user;
+  }
+
+  if (!forceRefresh && cachedContext && cachedContext.ctx.userId === user.id && cachedContext.expiresAt > now) {
+    return cachedContext.ctx;
+  }
 
   const { data: profile, error: profError } = await sb
     .from('profiles')
@@ -97,6 +130,7 @@ async function getWorkspaceContext(): Promise<WorkspaceContext> {
 
   if (profError) throw new Error(profError.message);
   if (!profile || !profile.church_id) {
+    clearSupabaseCache();
     throw new NeedsChurchSetupError();
   }
 
@@ -114,11 +148,13 @@ async function getWorkspaceContext(): Promise<WorkspaceContext> {
     lastActive: profile.updated_at || new Date().toISOString(),
   };
 
-  return {
+  const ctx: WorkspaceContext = {
     userId: user.id,
     churchId: profile.church_id,
     currentUser,
   };
+  cachedContext = { ctx, expiresAt: now + CONTEXT_CACHE_TTL_MS };
+  return ctx;
 }
 
 export async function setupChurchWorkspace(input: {
@@ -153,40 +189,52 @@ export async function setupChurchWorkspace(input: {
   return loadSupabaseStore();
 }
 
-async function logAudit(
+function logAuditAsync(
   ctx: WorkspaceContext,
   action: string,
   entityType: string,
   details: string,
   entityId?: string,
-): Promise<void> {
+): void {
   const sb = requireClient();
-  await sb.from('audit_logs').insert({
-    church_id: ctx.churchId,
-    actor_id: ctx.userId,
-    actor_name: ctx.currentUser.fullName,
-    actor_role: ctx.currentUser.roleLabel,
-    action,
-    entity_type: entityType,
-    entity_id: entityId ?? null,
-    details: { message: details },
-  });
+  void sb
+    .from('audit_logs')
+    .insert({
+      church_id: ctx.churchId,
+      actor_id: ctx.userId,
+      actor_name: ctx.currentUser.fullName,
+      actor_role: ctx.currentUser.roleLabel,
+      action,
+      entity_type: entityType,
+      entity_id: entityId ?? null,
+      details: { message: details },
+    })
+    .then(
+      () => undefined,
+      () => undefined,
+    );
 }
 
-async function pushNotification(
+function pushNotificationAsync(
   ctx: WorkspaceContext,
   title: string,
   message: string,
   type: NotificationItem['type'],
-): Promise<void> {
+): void {
   const sb = requireClient();
-  await sb.from('notifications').insert({
-    church_id: ctx.churchId,
-    title,
-    message,
-    type,
-    is_read: false,
-  });
+  void sb
+    .from('notifications')
+    .insert({
+      church_id: ctx.churchId,
+      title,
+      message,
+      type,
+      is_read: false,
+    })
+    .then(
+      () => undefined,
+      () => undefined,
+    );
 }
 
 export async function loadSupabaseStore(): Promise<GraceHubStore> {
@@ -632,7 +680,7 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
   const church = churchRes.data;
   const settings = settingsRes.data;
 
-  return {
+  const nextStore: GraceHubStore = {
     ...base,
     churchSettings: {
       churchName: church?.name || '',
@@ -677,6 +725,8 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
     attendanceEntries,
     attendanceDeviceEvents,
   };
+  cachedStore = nextStore;
+  return nextStore;
 }
 
 export const supabaseApi = {
@@ -705,12 +755,38 @@ export const supabaseApi = {
         date_joined: payload.dateJoined || new Date().toISOString().slice(0, 10),
         notes: String(payload.notes ?? '').trim(),
       })
-      .select('id, first_name, last_name, branch_name, ministry_name')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'REGISTERED_MEMBER', 'member', `Registered ${data.first_name} ${data.last_name}`, data.id);
-    await pushNotification(ctx, 'New member registered', `${data.first_name} ${data.last_name} joined ${data.branch_name} · ${data.ministry_name}.`, 'member');
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'REGISTERED_MEMBER', 'member', `Registered ${data.first_name} ${data.last_name}`, data.id);
+    pushNotificationAsync(ctx, 'New member registered', `${data.first_name} ${data.last_name} joined ${data.branch_name} · ${data.ministry_name}.`, 'member');
+    const created: Member = {
+      id: data.id,
+      firstName: data.first_name,
+      lastName: data.last_name,
+      gender: (data.gender as Member['gender']) || 'Other',
+      dateOfBirth: data.date_of_birth || undefined,
+      phone: data.phone,
+      email: data.email || '',
+      address: data.residential_address || undefined,
+      occupation: data.occupation || undefined,
+      emergencyContact: data.emergency_contact || undefined,
+      dateJoined: data.date_joined,
+      ministry: data.ministry_name || 'Unassigned',
+      branch: data.branch_name || 'Mamprobi Circuit',
+      status: data.status as Member['status'],
+      avatarUrl: data.avatar_url || undefined,
+      notes: data.notes || undefined,
+      createdAt: data.created_at,
+      biometricConsent: Boolean(data.biometric_consent),
+      biometricStatus: (data.biometric_status as BiometricEnrollmentStatus) || 'Not Enrolled',
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        members: [created, ...s.members.filter((m) => m.id !== created.id)],
+      })),
+    };
   },
 
   async importMembers(rows: Record<string, unknown>[]) {
@@ -728,14 +804,42 @@ export const supabaseApi = {
       status: r.status || 'New',
       date_joined: r.dateJoined || new Date().toISOString().slice(0, 10),
     }));
-    const { data, error } = await sb.from('members').insert(inserts).select('id');
+    const { data, error } = await sb.from('members').insert(inserts).select('*');
     if (error) throw new Error(error.message);
-    const count = data?.length ?? 0;
+    const createdRows = data ?? [];
+    const count = createdRows.length;
     if (count > 0) {
-      await logAudit(ctx, 'IMPORTED_MEMBERS', 'member', `Imported ${count} member records from CSV.`);
-      await pushNotification(ctx, 'Members imported', `${count} member records were added.`, 'member');
+      logAuditAsync(ctx, 'IMPORTED_MEMBERS', 'member', `Imported ${count} member records from CSV.`);
+      pushNotificationAsync(ctx, 'Members imported', `${count} member records were added.`, 'member');
     }
-    return { count, store: await loadSupabaseStore() };
+    const mapped: Member[] = createdRows.map((m) => ({
+      id: m.id,
+      firstName: m.first_name,
+      lastName: m.last_name,
+      gender: (m.gender as Member['gender']) || 'Other',
+      dateOfBirth: m.date_of_birth || undefined,
+      phone: m.phone,
+      email: m.email || '',
+      address: m.residential_address || undefined,
+      occupation: m.occupation || undefined,
+      emergencyContact: m.emergency_contact || undefined,
+      dateJoined: m.date_joined,
+      ministry: m.ministry_name || 'Unassigned',
+      branch: m.branch_name || 'Mamprobi Circuit',
+      status: m.status as Member['status'],
+      avatarUrl: m.avatar_url || undefined,
+      notes: m.notes || undefined,
+      createdAt: m.created_at,
+      biometricConsent: Boolean(m.biometric_consent),
+      biometricStatus: (m.biometric_status as BiometricEnrollmentStatus) || 'Not Enrolled',
+    }));
+    return {
+      count,
+      store: await patchCachedStore((s) => ({
+        ...s,
+        members: [...mapped, ...s.members],
+      })),
+    };
   },
 
   async updateMember(id: string, payload: Record<string, unknown>) {
@@ -759,8 +863,33 @@ export const supabaseApi = {
 
     const { error } = await sb.from('members').update(patch).eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'UPDATED_MEMBER', 'member', `Updated member ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'UPDATED_MEMBER', 'member', `Updated member ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        members: s.members.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                ...(payload.firstName !== undefined ? { firstName: String(payload.firstName) } : {}),
+                ...(payload.lastName !== undefined ? { lastName: String(payload.lastName) } : {}),
+                ...(payload.gender !== undefined ? { gender: payload.gender as Member['gender'] } : {}),
+                ...(payload.dateOfBirth !== undefined ? { dateOfBirth: payload.dateOfBirth ? String(payload.dateOfBirth) : undefined } : {}),
+                ...(payload.phone !== undefined ? { phone: String(payload.phone) } : {}),
+                ...(payload.email !== undefined ? { email: String(payload.email) } : {}),
+                ...(payload.address !== undefined ? { address: payload.address ? String(payload.address) : undefined } : {}),
+                ...(payload.occupation !== undefined ? { occupation: payload.occupation ? String(payload.occupation) : undefined } : {}),
+                ...(payload.emergencyContact !== undefined ? { emergencyContact: payload.emergencyContact ? String(payload.emergencyContact) : undefined } : {}),
+                ...(payload.ministry !== undefined ? { ministry: String(payload.ministry) } : {}),
+                ...(payload.branch !== undefined ? { branch: String(payload.branch) } : {}),
+                ...(payload.status !== undefined ? { status: payload.status as Member['status'] } : {}),
+                ...(payload.dateJoined !== undefined ? { dateJoined: String(payload.dateJoined) } : {}),
+                ...(payload.notes !== undefined ? { notes: payload.notes ? String(payload.notes) : undefined } : {}),
+              }
+            : m,
+        ),
+      })),
+    };
   },
 
   async deleteMember(id: string) {
@@ -768,13 +897,19 @@ export const supabaseApi = {
     const ctx = await getWorkspaceContext();
     const { error } = await sb.from('members').delete().eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'DELETED_MEMBER', 'member', `Removed member ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'DELETED_MEMBER', 'member', `Removed member ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        members: s.members.filter((m) => m.id !== id),
+      })),
+    };
   },
 
   async createMinistry(payload: Record<string, unknown>) {
     const sb = requireClient();
     const ctx = await getWorkspaceContext();
+    const memberIds = Array.isArray(payload.memberIds) ? payload.memberIds.map(String) : [];
     const { data, error } = await sb
       .from('ministries')
       .insert({
@@ -787,11 +922,35 @@ export const supabaseApi = {
         accent_color: payload.accentColor === 'gold' ? 'gold' : 'purple',
         status: payload.status || 'Active',
       })
-      .select('id, name')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'CREATED_MINISTRY', 'ministry', `Created ministry ${data.name}`, data.id);
-    return { store: await loadSupabaseStore() };
+    if (memberIds.length > 0) {
+      const { error: relErr } = await sb
+        .from('ministry_members')
+        .insert(memberIds.map((memberId) => ({ ministry_id: data.id, member_id: memberId })));
+      if (relErr) throw new Error(relErr.message);
+    }
+    logAuditAsync(ctx, 'CREATED_MINISTRY', 'ministry', `Created ministry ${data.name}`, data.id);
+    const created: Ministry = {
+      id: data.id,
+      name: data.name,
+      description: data.description || '',
+      leaderName: data.leader_name || '',
+      meetingSchedule: data.meeting_schedule || '',
+      location: data.location || '',
+      status: (data.status as Ministry['status']) || 'Active',
+      accentColor: data.accent_color === 'gold' ? 'gold' : 'purple',
+      memberIds,
+      activities: [],
+      createdAt: data.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        ministries: [created, ...s.ministries.filter((m) => m.id !== created.id)],
+      })),
+    };
   },
 
   async updateMinistry(id: string, payload: Record<string, unknown>) {
@@ -806,20 +965,49 @@ export const supabaseApi = {
     if (payload.accentColor !== undefined) patch.accent_color = payload.accentColor;
     if (payload.status !== undefined) patch.status = payload.status;
 
+    const ops: Promise<unknown>[] = [];
     if (Object.keys(patch).length > 1) {
-      const { error } = await sb.from('ministries').update(patch).eq('id', id).eq('church_id', ctx.churchId);
-      if (error) throw new Error(error.message);
+      ops.push(
+        Promise.resolve(sb.from('ministries').update(patch).eq('id', id).eq('church_id', ctx.churchId)).then(({ error }) => {
+          if (error) throw new Error(error.message);
+        }),
+      );
     }
     if (Array.isArray(payload.memberIds)) {
-      await sb.from('ministry_members').delete().eq('ministry_id', id);
-      if (payload.memberIds.length > 0) {
-        const rows = payload.memberIds.map((memberId) => ({ ministry_id: id, member_id: String(memberId) }));
-        const { error: relErr } = await sb.from('ministry_members').insert(rows);
-        if (relErr) throw new Error(relErr.message);
-      }
+      const nextMemberIds = payload.memberIds.map(String);
+      ops.push(
+        (async () => {
+          await sb.from('ministry_members').delete().eq('ministry_id', id);
+          if (nextMemberIds.length > 0) {
+            const rows = nextMemberIds.map((memberId) => ({ ministry_id: id, member_id: memberId }));
+            const { error: relErr } = await sb.from('ministry_members').insert(rows);
+            if (relErr) throw new Error(relErr.message);
+          }
+        })(),
+      );
     }
-    await logAudit(ctx, 'UPDATED_MINISTRY', 'ministry', `Updated ministry ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    await Promise.all(ops);
+    logAuditAsync(ctx, 'UPDATED_MINISTRY', 'ministry', `Updated ministry ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        ministries: s.ministries.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                ...(payload.name !== undefined ? { name: String(payload.name) } : {}),
+                ...(payload.description !== undefined ? { description: String(payload.description) } : {}),
+                ...(payload.leaderName !== undefined ? { leaderName: String(payload.leaderName) } : {}),
+                ...(payload.meetingSchedule !== undefined ? { meetingSchedule: String(payload.meetingSchedule) } : {}),
+                ...(payload.location !== undefined ? { location: String(payload.location) } : {}),
+                ...(payload.accentColor !== undefined ? { accentColor: payload.accentColor === 'gold' ? 'gold' : 'purple' } : {}),
+                ...(payload.status !== undefined ? { status: payload.status as Ministry['status'] } : {}),
+                ...(Array.isArray(payload.memberIds) ? { memberIds: payload.memberIds.map(String) } : {}),
+              }
+            : m,
+        ),
+      })),
+    };
   },
 
   async deleteMinistry(id: string) {
@@ -827,8 +1015,13 @@ export const supabaseApi = {
     const ctx = await getWorkspaceContext();
     const { error } = await sb.from('ministries').delete().eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'DELETED_MINISTRY', 'ministry', `Removed ministry ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'DELETED_MINISTRY', 'ministry', `Removed ministry ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        ministries: s.ministries.filter((m) => m.id !== id),
+      })),
+    };
   },
 
   async createEvent(payload: Record<string, unknown>) {
@@ -850,16 +1043,16 @@ export const supabaseApi = {
       attendees_count: Number(payload.attendeesCount ?? 0),
     };
     const coreColumns = new Set(['church_id', 'title', 'event_date', 'start_time', 'end_time', 'location', 'category']);
-    let data: { id: string; title: string; event_date: string; location: string } | null = null;
+    let data: Record<string, unknown> | null = null;
     let error: { code?: string; message: string } | null = null;
 
     for (let attempt = 0; attempt < 8; attempt++) {
       const res = await sb
         .from('events')
         .insert(row)
-        .select('id, title, event_date, location')
+        .select('*')
         .single();
-      data = res.data;
+      data = res.data as Record<string, unknown> | null;
       error = res.error;
       if (!error) break;
       const missingMatch = error.message.match(/Could not find the '([a-z0-9_]+)' column/i)
@@ -873,9 +1066,30 @@ export const supabaseApi = {
     }
 
     if (error || !data) throw new Error(error?.message || 'Unable to create event.');
-    await logAudit(ctx, 'CREATED_EVENT', 'event', `Scheduled ${data.title} on ${data.event_date}`, data.id);
-    await pushNotification(ctx, 'New event scheduled', `${data.title} · ${data.event_date} at ${data.location}.`, 'event');
-    return { store: await loadSupabaseStore() };
+    const created: ChurchEvent = {
+      id: String(data.id),
+      title: String(data.title),
+      description: String(data.description ?? payload.description ?? ''),
+      date: String(data.event_date),
+      startTime: String(data.start_time),
+      endTime: String(data.end_time),
+      location: String(data.location),
+      category: String(data.category) as ChurchEvent['category'],
+      status: String(data.status ?? payload.status ?? 'Scheduled') as ChurchEvent['status'],
+      isRecurring: Boolean(data.is_recurring ?? payload.isRecurring),
+      recurrenceRule: data.recurrence_rule ? (String(data.recurrence_rule) as ChurchEvent['recurrenceRule']) : undefined,
+      colorScheme: data.color_scheme === 'gold' ? 'gold' : 'purple',
+      attendeesCount: Number(data.attendees_count ?? payload.attendeesCount ?? 0),
+      createdAt: String(data.created_at ?? new Date().toISOString()),
+    };
+    logAuditAsync(ctx, 'CREATED_EVENT', 'event', `Scheduled ${created.title} on ${created.date}`, created.id);
+    pushNotificationAsync(ctx, 'New event scheduled', `${created.title} · ${created.date} at ${created.location}.`, 'event');
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        events: [...s.events.filter((e) => e.id !== created.id), created].sort((a, b) => a.date.localeCompare(b.date)),
+      })),
+    };
   },
 
   async updateEvent(id: string, payload: Record<string, unknown>) {
@@ -913,8 +1127,33 @@ export const supabaseApi = {
     }
 
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'UPDATED_EVENT', 'event', `Updated event ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'UPDATED_EVENT', 'event', `Updated event ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        events: s.events
+          .map((e) =>
+            e.id === id
+              ? {
+                  ...e,
+                  ...(payload.title !== undefined ? { title: String(payload.title) } : {}),
+                  ...(payload.description !== undefined ? { description: String(payload.description) } : {}),
+                  ...(payload.date !== undefined ? { date: String(payload.date) } : {}),
+                  ...(payload.startTime !== undefined ? { startTime: String(payload.startTime) } : {}),
+                  ...(payload.endTime !== undefined ? { endTime: String(payload.endTime) } : {}),
+                  ...(payload.location !== undefined ? { location: String(payload.location) } : {}),
+                  ...(payload.category !== undefined ? { category: payload.category as ChurchEvent['category'] } : {}),
+                  ...(payload.status !== undefined ? { status: payload.status as ChurchEvent['status'] } : {}),
+                  ...(payload.isRecurring !== undefined ? { isRecurring: Boolean(payload.isRecurring) } : {}),
+                  ...(payload.recurrenceRule !== undefined ? { recurrenceRule: payload.recurrenceRule ? (String(payload.recurrenceRule) as ChurchEvent['recurrenceRule']) : undefined } : {}),
+                  ...(payload.colorScheme !== undefined ? { colorScheme: (payload.colorScheme === 'gold' ? 'gold' : 'purple') as ChurchEvent['colorScheme'] } : {}),
+                  ...(payload.attendeesCount !== undefined ? { attendeesCount: Number(payload.attendeesCount) } : {}),
+                }
+              : e,
+          )
+          .sort((a, b) => a.date.localeCompare(b.date)),
+      })),
+    };
   },
 
   async deleteEvent(id: string) {
@@ -922,8 +1161,13 @@ export const supabaseApi = {
     const ctx = await getWorkspaceContext();
     const { error } = await sb.from('events').delete().eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'DELETED_EVENT', 'event', `Deleted event ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'DELETED_EVENT', 'event', `Deleted event ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        events: s.events.filter((e) => e.id !== id),
+      })),
+    };
   },
 
   async createDonation(payload: Record<string, unknown>) {
@@ -946,32 +1190,61 @@ export const supabaseApi = {
         verification_status: 'Pending',
         notes: String(payload.notes ?? '').trim() || null,
       })
-      .select('id, donor_name, amount, payment_method, category, reference_no')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'RECORDED_DONATION', 'donation', `Recorded Pending ${data.category} from ${data.donor_name} (${data.reference_no})`, data.id);
-    await pushNotification(ctx, 'Pending donation awaiting verification', `${data.donor_name} submitted GH₵ ${Number(data.amount).toLocaleString()} via ${data.payment_method}.`, 'donation');
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'RECORDED_DONATION', 'donation', `Recorded Pending ${data.category} from ${data.donor_name} (${data.reference_no})`, data.id);
+    pushNotificationAsync(ctx, 'Pending donation awaiting verification', `${data.donor_name} submitted GH₵ ${Number(data.amount).toLocaleString()} via ${data.payment_method}.`, 'donation');
+    const created: Donation = {
+      id: data.id,
+      memberId: data.member_id || undefined,
+      donorName: data.donor_name,
+      category: data.category as Donation['category'],
+      paymentMethod: data.payment_method as Donation['paymentMethod'],
+      amount: Number(data.amount),
+      currency: data.currency || 'GHS',
+      referenceNo: data.reference_no,
+      date: data.transaction_date,
+      notes: data.notes || undefined,
+      createdAt: data.created_at,
+      verificationStatus: data.verification_status as Donation['verificationStatus'],
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        donations: [created, ...s.donations.filter((d) => d.id !== created.id)],
+      })),
+    };
   },
 
   async verifyDonation(id: string, status: 'Verified' | 'Rejected') {
     const sb = requireClient();
     const ctx = await getWorkspaceContext();
+    const verifiedAt = new Date().toISOString();
     const { data, error } = await sb
       .from('donations')
       .update({
         verification_status: status,
         verified_by: ctx.userId,
-        verified_at: new Date().toISOString(),
+        verified_at: verifiedAt,
       })
       .eq('id', id)
       .eq('church_id', ctx.churchId)
       .select('id, reference_no, donor_name, amount')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, status === 'Verified' ? 'VERIFIED_DONATION' : 'REJECTED_DONATION', 'donation', `${status} ${data.reference_no} from ${data.donor_name}`, data.id);
-    await pushNotification(ctx, `Donation ${status.toLowerCase()}`, `${data.reference_no} (${data.donor_name}) marked as ${status}.`, 'donation');
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, status === 'Verified' ? 'VERIFIED_DONATION' : 'REJECTED_DONATION', 'donation', `${status} ${data.reference_no} from ${data.donor_name}`, data.id);
+    pushNotificationAsync(ctx, `Donation ${status.toLowerCase()}`, `${data.reference_no} (${data.donor_name}) marked as ${status}.`, 'donation');
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        donations: s.donations.map((d) =>
+          d.id === id
+            ? { ...d, verificationStatus: status, verifiedBy: ctx.currentUser.fullName, verifiedAt }
+            : d,
+        ),
+      })),
+    };
   },
 
   async createExpense(payload: Record<string, unknown>) {
@@ -990,11 +1263,28 @@ export const supabaseApi = {
         approved_by: String(payload.approvedBy || ctx.currentUser.fullName),
         notes: String(payload.notes ?? '').trim() || null,
       })
-      .select('id, title, amount')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'RECORDED_EXPENSE', 'expense', `Recorded expense "${data.title}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'RECORDED_EXPENSE', 'expense', `Recorded expense "${data.title}"`, data.id);
+    const created: Expense = {
+      id: data.id,
+      title: data.title,
+      category: data.category,
+      amount: Number(data.amount),
+      paymentMethod: data.payment_method as Expense['paymentMethod'],
+      date: data.expense_date,
+      approvedBy: data.approved_by,
+      referenceNo: data.reference_no,
+      notes: data.notes || undefined,
+      createdAt: data.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        expenses: [created, ...s.expenses.filter((e) => e.id !== created.id)],
+      })),
+    };
   },
 
   async createPledge(payload: Record<string, unknown>) {
@@ -1014,33 +1304,63 @@ export const supabaseApi = {
         due_date: payload.dueDate || null,
         status: paidAmount >= pledgedAmount ? 'Fulfilled' : 'Active',
       })
-      .select('id, donor_name, project_name')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'RECORDED_PLEDGE', 'pledge', `${data.donor_name} pledged to ${data.project_name}`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'RECORDED_PLEDGE', 'pledge', `${data.donor_name} pledged to ${data.project_name}`, data.id);
+    const created: Pledge = {
+      id: data.id,
+      memberId: data.member_id || undefined,
+      donorName: data.donor_name,
+      projectName: data.project_name,
+      pledgedAmount: Number(data.pledged_amount),
+      paidAmount: Number(data.paid_amount),
+      dueDate: data.due_date || '',
+      status: data.status as Pledge['status'],
+      createdAt: data.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        pledges: [created, ...s.pledges.filter((p) => p.id !== created.id)],
+      })),
+    };
   },
 
   async recordPledgePayment(id: string, amount: number) {
     const sb = requireClient();
     const ctx = await getWorkspaceContext();
-    const { data: existing, error: readErr } = await sb
-      .from('pledges')
-      .select('pledged_amount, paid_amount, project_name')
-      .eq('id', id)
-      .eq('church_id', ctx.churchId)
-      .single();
-    if (readErr) throw new Error(readErr.message);
-    const nextPaid = Math.min(Number(existing.pledged_amount), Number(existing.paid_amount) + amount);
-    const status = nextPaid >= Number(existing.pledged_amount) ? 'Fulfilled' : 'Active';
+    const cached = cachedStore?.pledges.find((p) => p.id === id);
+    let pledgedAmount = cached?.pledgedAmount;
+    let paidAmount = cached?.paidAmount;
+    let projectName = cached?.projectName;
+    if (pledgedAmount === undefined || paidAmount === undefined) {
+      const { data: existing, error: readErr } = await sb
+        .from('pledges')
+        .select('pledged_amount, paid_amount, project_name')
+        .eq('id', id)
+        .eq('church_id', ctx.churchId)
+        .single();
+      if (readErr) throw new Error(readErr.message);
+      pledgedAmount = Number(existing.pledged_amount);
+      paidAmount = Number(existing.paid_amount);
+      projectName = existing.project_name;
+    }
+    const nextPaid = Math.min(pledgedAmount, paidAmount + amount);
+    const status: Pledge['status'] = nextPaid >= pledgedAmount ? 'Fulfilled' : 'Active';
     const { error } = await sb
       .from('pledges')
       .update({ paid_amount: nextPaid, status })
       .eq('id', id)
       .eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'PLEDGE_PAYMENT', 'pledge', `Logged GH₵ ${amount.toLocaleString()} payment on ${existing.project_name}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'PLEDGE_PAYMENT', 'pledge', `Logged GH₵ ${amount.toLocaleString()} payment on ${projectName ?? id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        pledges: s.pledges.map((p) => (p.id === id ? { ...p, paidAmount: nextPaid, status } : p)),
+      })),
+    };
   },
 
   async recordAttendance(payload: Record<string, unknown>) {
@@ -1063,7 +1383,7 @@ export const supabaseApi = {
         new_members_count: Number(payload.newMembersCount ?? 0),
         notes: String(payload.notes ?? '').trim() || null,
       })
-      .select('id, name')
+      .select('*')
       .single();
     if (srvErr) throw new Error(srvErr.message);
 
@@ -1075,8 +1395,28 @@ export const supabaseApi = {
       const { error: attErr } = await sb.from('attendance').insert(marks);
       if (attErr) throw new Error(attErr.message);
     }
-    await logAudit(ctx, 'RECORDED_ATTENDANCE', 'attendance', `Recorded attendance for ${service.name} (${presentIds.length} present)`, service.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'RECORDED_ATTENDANCE', 'attendance', `Recorded attendance for ${service.name} (${presentIds.length} present)`, service.id);
+    const created: ServiceAttendanceRecord = {
+      id: service.id,
+      serviceName: service.name,
+      serviceType: service.service_type as ServiceAttendanceRecord['serviceType'],
+      date: service.service_date,
+      branch: service.branch_name || 'Mamprobi Circuit',
+      presentMemberIds: presentIds,
+      absentMemberIds: absentIds,
+      visitorsCount: Number(service.visitors_count ?? 0),
+      firstTimersCount: Number(service.first_timers_count ?? 0),
+      newMembersCount: Number(service.new_members_count ?? 0),
+      totalRegisteredSnapshot: Number(service.expected_members ?? presentIds.length + absentIds.length),
+      notes: service.notes || undefined,
+      createdAt: service.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        attendance: [created, ...s.attendance.filter((a) => a.id !== created.id)],
+      })),
+    };
   },
 
   async createPrayerRequest(payload: Record<string, unknown>) {
@@ -1096,12 +1436,31 @@ export const supabaseApi = {
         assigned_to: String(payload.assignedTo ?? 'Prayer Team'),
         internal_notes: String(payload.internalNotes ?? ''),
       })
-      .select('id, title, requester_name')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'SUBMITTED_PRAYER', 'prayer_request', `Logged prayer request: ${data.title}`, data.id);
-    await pushNotification(ctx, 'New prayer request received', isConfidential ? 'Confidential pastoral prayer request submitted.' : `${data.requester_name}: ${data.title}`, 'prayer');
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'SUBMITTED_PRAYER', 'prayer_request', `Logged prayer request: ${data.title}`, data.id);
+    pushNotificationAsync(ctx, 'New prayer request received', isConfidential ? 'Confidential pastoral prayer request submitted.' : `${data.requester_name}: ${data.title}`, 'prayer');
+    const created: PrayerRequest = {
+      id: data.id,
+      memberId: data.member_id || undefined,
+      requesterName: data.requester_name,
+      category: data.category as PrayerRequest['category'],
+      title: data.title,
+      requestText: data.request_text,
+      status: data.status as PrayerRequest['status'],
+      isConfidential: Boolean(data.is_confidential),
+      assignedTo: data.assigned_to || 'Prayer Team',
+      internalNotes: data.internal_notes || '',
+      date: String(data.requested_at || new Date().toISOString()).slice(0, 10),
+      createdAt: data.requested_at || new Date().toISOString(),
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        prayerRequests: [created, ...s.prayerRequests.filter((p) => p.id !== created.id)],
+      })),
+    };
   },
 
   async updatePrayerRequest(id: string, payload: Record<string, unknown>) {
@@ -1115,8 +1474,23 @@ export const supabaseApi = {
 
     const { error } = await sb.from('prayer_requests').update(patch).eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'UPDATED_PRAYER', 'prayer_request', `Updated prayer request ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'UPDATED_PRAYER', 'prayer_request', `Updated prayer request ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        prayerRequests: s.prayerRequests.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                ...(payload.status !== undefined ? { status: payload.status as PrayerRequest['status'] } : {}),
+                ...(payload.assignedTo !== undefined ? { assignedTo: String(payload.assignedTo) } : {}),
+                ...(payload.internalNotes !== undefined ? { internalNotes: String(payload.internalNotes) } : {}),
+                ...(payload.isConfidential !== undefined ? { isConfidential: Boolean(payload.isConfidential) } : {}),
+              }
+            : p,
+        ),
+      })),
+    };
   },
 
   async createSermonSeries(payload: Record<string, unknown>) {
@@ -1133,11 +1507,25 @@ export const supabaseApi = {
         end_date: payload.endDate || null,
         description: String(payload.description ?? '').trim(),
       })
-      .select('id, title')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'CREATED_SERMON_SERIES', 'sermon_series', `Created sermon series "${data.title}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'CREATED_SERMON_SERIES', 'sermon_series', `Created sermon series "${data.title}"`, data.id);
+    const created: SermonSeries = {
+      id: data.id,
+      title: data.title,
+      theme: data.theme || data.title,
+      scriptureFocus: data.scripture_focus || '',
+      startDate: data.start_date || '',
+      endDate: data.end_date || '',
+      description: data.description || '',
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        sermonSeries: [created, ...s.sermonSeries.filter((x) => x.id !== created.id)],
+      })),
+    };
   },
 
   async createSermon(payload: Record<string, unknown>) {
@@ -1157,11 +1545,29 @@ export const supabaseApi = {
         status: payload.status || 'Draft',
         duration_minutes: Number(payload.durationMinutes ?? 35),
       })
-      .select('id, title')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'CREATED_SERMON', 'sermon', `Added sermon "${data.title}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'CREATED_SERMON', 'sermon', `Added sermon "${data.title}"`, data.id);
+    const created: Sermon = {
+      id: data.id,
+      seriesId: data.series_id || undefined,
+      title: data.title,
+      preacher: data.preacher,
+      bibleReference: data.bible_reference,
+      date: data.sermon_date,
+      summary: data.summary || '',
+      notes: data.notes || '',
+      status: data.status as Sermon['status'],
+      durationMinutes: Number(data.duration_minutes ?? 35),
+      createdAt: data.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        sermons: [created, ...s.sermons.filter((x) => x.id !== created.id)],
+      })),
+    };
   },
 
   async updateSermon(id: string, payload: Record<string, unknown>) {
@@ -1178,8 +1584,26 @@ export const supabaseApi = {
 
     const { error } = await sb.from('sermons').update(patch).eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'UPDATED_SERMON', 'sermon', `Updated sermon ${id}`, id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'UPDATED_SERMON', 'sermon', `Updated sermon ${id}`, id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        sermons: s.sermons.map((x) =>
+          x.id === id
+            ? {
+                ...x,
+                ...(payload.title !== undefined ? { title: String(payload.title) } : {}),
+                ...(payload.preacher !== undefined ? { preacher: String(payload.preacher) } : {}),
+                ...(payload.bibleReference !== undefined ? { bibleReference: String(payload.bibleReference) } : {}),
+                ...(payload.date !== undefined ? { date: String(payload.date) } : {}),
+                ...(payload.summary !== undefined ? { summary: String(payload.summary) } : {}),
+                ...(payload.notes !== undefined ? { notes: String(payload.notes) } : {}),
+                ...(payload.status !== undefined ? { status: payload.status as Sermon['status'] } : {}),
+              }
+            : x,
+        ),
+      })),
+    };
   },
 
   async createVolunteer(payload: Record<string, unknown>) {
@@ -1192,16 +1616,33 @@ export const supabaseApi = {
         full_name: String(payload.fullName ?? '').trim(),
         phone: String(payload.phone ?? '').trim(),
         email: String(payload.email ?? '').trim(),
-        ministry_name: String(payload.ministry ?? 'General Service').trim(),
+        ministry_name: String(payload.ministry ?? 'Unassigned').trim(),
         skills: String(payload.skills ?? '').trim(),
         availability: String(payload.availability ?? 'Sundays').trim(),
         status: payload.status || 'Active',
       })
-      .select('id, full_name, ministry_name')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'REGISTERED_VOLUNTEER', 'volunteer', `Registered volunteer ${data.full_name}`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'REGISTERED_VOLUNTEER', 'volunteer', `Registered volunteer ${data.full_name}`, data.id);
+    const created: Volunteer = {
+      id: data.id,
+      fullName: data.full_name,
+      phone: data.phone,
+      email: data.email || '',
+      ministry: data.ministry_name,
+      skills: data.skills || '',
+      availability: data.availability || 'Sundays',
+      status: data.status as Volunteer['status'],
+      dutiesCompleted: Number(data.duties_completed ?? 0),
+      createdAt: data.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        volunteers: [created, ...s.volunteers.filter((v) => v.id !== created.id)],
+      })),
+    };
   },
 
   async createAssignment(payload: Record<string, unknown>) {
@@ -1216,11 +1657,26 @@ export const supabaseApi = {
         event_title: String(payload.eventTitle ?? '').trim(),
         status: payload.status || 'Assigned',
       })
-      .select('id, duty')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'ASSIGNED_VOLUNTEER', 'volunteer_assignment', `Assigned duty "${data.duty}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'ASSIGNED_VOLUNTEER', 'volunteer_assignment', `Assigned duty "${data.duty}"`, data.id);
+    const created: VolunteerAssignment = {
+      id: data.id,
+      volunteerId: data.volunteer_id,
+      duty: data.duty,
+      dutyDate: data.duty_date,
+      eventTitle: data.event_title,
+      status: data.status as VolunteerAssignment['status'],
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        volunteerAssignments: [...s.volunteerAssignments.filter((a) => a.id !== created.id), created].sort((a, b) =>
+          a.dutyDate.localeCompare(b.dutyDate),
+        ),
+      })),
+    };
   },
 
   async markAllNotificationsRead() {
@@ -1228,7 +1684,12 @@ export const supabaseApi = {
     const ctx = await getWorkspaceContext();
     const { error } = await sb.from('notifications').update({ is_read: true }).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    return { store: await loadSupabaseStore() };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        notifications: s.notifications.map((n) => ({ ...n, isRead: true })),
+      })),
+    };
   },
 
   async markNotificationRead(id: string) {
@@ -1236,7 +1697,12 @@ export const supabaseApi = {
     const ctx = await getWorkspaceContext();
     const { error } = await sb.from('notifications').update({ is_read: true }).eq('id', id).eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    return { store: await loadSupabaseStore() };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        notifications: s.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+      })),
+    };
   },
 
   async updateSettings(payload: Record<string, unknown>) {
@@ -1253,22 +1719,47 @@ export const supabaseApi = {
     if (typeof payload.currencySymbol === 'string') churchPatch.currency_symbol = payload.currencySymbol;
     if (typeof payload.timezone === 'string') churchPatch.timezone = payload.timezone;
 
-    const { error: cErr } = await sb.from('churches').update(churchPatch).eq('id', ctx.churchId);
-    if (cErr) throw new Error(cErr.message);
-
+    const ops: Promise<unknown>[] = [
+      Promise.resolve(sb.from('churches').update(churchPatch).eq('id', ctx.churchId)).then(({ error }) => {
+        if (error) throw new Error(error.message);
+      }),
+    ];
     if (payload.requireDonationVerification !== undefined) {
-      const { error: sErr } = await sb
-        .from('church_settings')
-        .upsert({
-          church_id: ctx.churchId,
-          require_donation_verification: Boolean(payload.requireDonationVerification),
-          updated_at: new Date().toISOString(),
-        });
-      if (sErr) throw new Error(sErr.message);
+      ops.push(
+        Promise.resolve(
+          sb.from('church_settings').upsert({
+            church_id: ctx.churchId,
+            require_donation_verification: Boolean(payload.requireDonationVerification),
+            updated_at: new Date().toISOString(),
+          }),
+        ).then(({ error }) => {
+          if (error) throw new Error(error.message);
+        }),
+      );
     }
+    await Promise.all(ops);
 
-    await logAudit(ctx, 'UPDATED_SETTINGS', 'settings', 'Updated church configuration settings.');
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'UPDATED_SETTINGS', 'settings', 'Updated church configuration settings.');
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        churchSettings: {
+          ...s.churchSettings,
+          ...(typeof payload.churchName === 'string' && payload.churchName.trim() ? { churchName: payload.churchName.trim() } : {}),
+          ...(typeof payload.tagline === 'string' ? { tagline: payload.tagline } : {}),
+          ...(typeof payload.address === 'string' ? { address: payload.address } : {}),
+          ...(typeof payload.phone === 'string' ? { phone: payload.phone } : {}),
+          ...(typeof payload.email === 'string' ? { email: payload.email } : {}),
+          ...(typeof payload.website === 'string' ? { website: payload.website } : {}),
+          ...(typeof payload.currency === 'string' ? { currency: payload.currency } : {}),
+          ...(typeof payload.currencySymbol === 'string' ? { currencySymbol: payload.currencySymbol } : {}),
+          ...(typeof payload.timezone === 'string' ? { timezone: payload.timezone } : {}),
+          ...(payload.requireDonationVerification !== undefined
+            ? { requireDonationVerification: Boolean(payload.requireDonationVerification) }
+            : {}),
+        },
+      })),
+    };
   },
 
   async addBranch(payload: Record<string, unknown>) {
@@ -1284,11 +1775,27 @@ export const supabaseApi = {
         phone: String(payload.phone ?? '').trim(),
         is_main: Boolean(payload.isMain),
       })
-      .select('id, name')
+      .select('*')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'ADDED_BRANCH', 'settings', `Added church branch ${data.name}`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'ADDED_BRANCH', 'settings', `Added church branch ${data.name}`, data.id);
+    const created: ChurchBranch = {
+      id: data.id,
+      name: data.name,
+      location: data.location || '',
+      pastorName: data.pastor_name || '',
+      phone: data.phone || '',
+      isMain: Boolean(data.is_main),
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        churchSettings: {
+          ...s.churchSettings,
+          branches: [...s.churchSettings.branches, created],
+        },
+      })),
+    };
   },
 
   async updateProfile(payload: Record<string, unknown>) {
@@ -1300,8 +1807,23 @@ export const supabaseApi = {
 
     const { error } = await sb.from('profiles').update(patch).eq('id', ctx.userId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'UPDATED_PROFILE', 'profile', `Updated profile for ${ctx.currentUser.fullName}`);
-    return { store: await loadSupabaseStore() };
+    const nextName = typeof payload.fullName === 'string' && payload.fullName.trim() ? payload.fullName.trim() : ctx.currentUser.fullName;
+    const nextPhone = typeof payload.phone === 'string' ? payload.phone.trim() : ctx.currentUser.phone;
+    cachedContext = {
+      ctx: {
+        ...ctx,
+        currentUser: { ...ctx.currentUser, fullName: nextName, phone: nextPhone },
+      },
+      expiresAt: Date.now() + CONTEXT_CACHE_TTL_MS,
+    };
+    logAuditAsync(ctx, 'UPDATED_PROFILE', 'profile', `Updated profile for ${nextName}`);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        currentUser: { ...s.currentUser, fullName: nextName, phone: nextPhone },
+        users: s.users.map((u) => (u.id === ctx.userId ? { ...u, fullName: nextName, phone: nextPhone } : u)),
+      })),
+    };
   },
 
   async inviteUser(_payload: Record<string, unknown>) {
@@ -1321,11 +1843,12 @@ export const supabaseApi = {
     const ctx = await getWorkspaceContext();
     const sessionName = payload.sessionName.trim();
     if (!sessionName) throw new Error('Session name is required.');
+    const nowIso = new Date().toISOString();
 
     if (payload.activateNow !== false) {
       await sb
         .from('attendance_sessions')
-        .update({ session_status: 'Closed', closed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .update({ session_status: 'Closed', closed_at: nowIso, updated_at: nowIso })
         .eq('church_id', ctx.churchId)
         .eq('church_area', 'Main Church')
         .eq('session_status', 'Active');
@@ -1338,7 +1861,7 @@ export const supabaseApi = {
         session_name: sessionName,
         church_area: 'Main Church',
         service_type: payload.serviceType || 'Sunday Service',
-        service_date: payload.serviceDate || new Date().toISOString().slice(0, 10),
+        service_date: payload.serviceDate || nowIso.slice(0, 10),
         start_time: payload.startTime || null,
         end_time: payload.endTime || null,
         branch_name: 'Mamprobi Circuit',
@@ -1346,12 +1869,36 @@ export const supabaseApi = {
         notes: payload.notes?.trim() || null,
         opened_by: ctx.userId,
       })
-      .select('id, session_name')
+      .select('*')
       .single();
 
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'CREATED_ATTENDANCE_SESSION', 'attendance_session', `Opened Main Church session "${data.session_name}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'CREATED_ATTENDANCE_SESSION', 'attendance_session', `Opened Main Church session "${data.session_name}"`, data.id);
+    const created: AttendanceSession = {
+      id: data.id,
+      sessionName: data.session_name,
+      churchArea: 'Main Church',
+      branchName: data.branch_name || 'Mamprobi Circuit',
+      serviceDate: data.service_date,
+      startTime: data.start_time || undefined,
+      endTime: data.end_time || undefined,
+      sessionStatus: data.session_status as AttendanceSession['sessionStatus'],
+      notes: data.notes || undefined,
+      createdAt: data.created_at,
+    };
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        attendanceSessions: [
+          created,
+          ...s.attendanceSessions.map((sess) =>
+            payload.activateNow !== false && sess.churchArea === 'Main Church' && sess.sessionStatus === 'Active'
+              ? { ...sess, sessionStatus: 'Closed' as const, closedAt: nowIso }
+              : sess,
+          ),
+        ],
+      })),
+    };
   },
 
   async closeAttendanceSession(sessionId: string) {
@@ -1366,8 +1913,15 @@ export const supabaseApi = {
       .select('id, session_name')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'CLOSED_ATTENDANCE_SESSION', 'attendance_session', `Closed Main Church session "${data.session_name}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'CLOSED_ATTENDANCE_SESSION', 'attendance_session', `Closed Main Church session "${data.session_name}"`, data.id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        attendanceSessions: s.attendanceSessions.map((sess) =>
+          sess.id === sessionId ? { ...sess, sessionStatus: 'Closed' as const, closedAt: nowIso } : sess,
+        ),
+      })),
+    };
   },
 
   async activateAttendanceSession(sessionId: string) {
@@ -1389,38 +1943,52 @@ export const supabaseApi = {
       .select('id, session_name')
       .single();
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'ACTIVATED_ATTENDANCE_SESSION', 'attendance_session', `Activated Main Church session "${data.session_name}"`, data.id);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'ACTIVATED_ATTENDANCE_SESSION', 'attendance_session', `Activated Main Church session "${data.session_name}"`, data.id);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        attendanceSessions: s.attendanceSessions.map((sess) => {
+          if (sess.id === sessionId) return { ...sess, sessionStatus: 'Active' as const, closedAt: undefined };
+          if (sess.churchArea === 'Main Church' && sess.sessionStatus === 'Active') {
+            return { ...sess, sessionStatus: 'Closed' as const, closedAt: nowIso };
+          }
+          return sess;
+        }),
+      })),
+    };
   },
 
   async recordManualSessionCheckIn(sessionId: string, memberId: string, status: AttendanceEntryStatus = 'Present') {
     const sb = requireClient();
     const ctx = await getWorkspaceContext();
-    const { data: existing } = await sb
-      .from('attendance')
-      .select('id, status, checked_in_at')
-      .eq('service_session_id', sessionId)
-      .eq('member_id', memberId)
-      .maybeSingle();
+    const [{ data: existing }, { data: member }] = await Promise.all([
+      sb
+        .from('attendance')
+        .select('id, status, checked_in_at')
+        .eq('service_session_id', sessionId)
+        .eq('member_id', memberId)
+        .maybeSingle(),
+      sb
+        .from('members')
+        .select('id, first_name, last_name, ministry_name')
+        .eq('id', memberId)
+        .eq('church_id', ctx.churchId)
+        .single(),
+    ]);
 
     if (existing && existing.status === 'Present' && status === 'Present') {
       return {
         status: 'Duplicate' as const,
         originalCheckedInAt: String(existing.checked_in_at || new Date().toISOString()),
-        store: await loadSupabaseStore(),
+        store: cachedStore ?? (await loadSupabaseStore()),
       };
     }
-
-    const { data: member } = await sb
-      .from('members')
-      .select('id, first_name, last_name, ministry_name')
-      .eq('id', memberId)
-      .eq('church_id', ctx.churchId)
-      .single();
 
     if (!member) throw new Error('Member not found.');
 
     const checkedInAt = new Date().toISOString();
+    let entryId = existing?.id ? String(existing.id) : '';
+    const deptName = member.ministry_name || 'Unassigned';
     if (existing) {
       const { error } = await sb
         .from('attendance')
@@ -1428,28 +1996,53 @@ export const supabaseApi = {
         .eq('id', existing.id);
       if (error) throw new Error(error.message);
     } else {
-      const { error } = await sb.from('attendance').insert({
-        church_id: ctx.churchId,
-        service_id: null,
-        service_session_id: sessionId,
-        member_id: memberId,
-        department_name: member.ministry_name || 'Unassigned',
-        attendance_method: 'Manual',
-        status,
-        checked_in_at: checkedInAt,
-        recorded_by: ctx.userId,
-      });
+      const { data: inserted, error } = await sb
+        .from('attendance')
+        .insert({
+          church_id: ctx.churchId,
+          service_id: null,
+          service_session_id: sessionId,
+          member_id: memberId,
+          department_name: deptName,
+          attendance_method: 'Manual',
+          status,
+          checked_in_at: checkedInAt,
+          recorded_by: ctx.userId,
+        })
+        .select('id')
+        .single();
       if (error) throw new Error(error.message);
+      entryId = inserted.id;
     }
 
-    await logAudit(
+    logAuditAsync(
       ctx,
       'MANUAL_CHECKIN',
       'attendance',
       `Manually marked ${member.first_name} ${member.last_name} as ${status}`,
       memberId,
     );
-    return { status: 'Recorded' as const, originalCheckedInAt: checkedInAt, store: await loadSupabaseStore() };
+    const entry: AttendanceEntry = {
+      id: entryId,
+      serviceSessionId: sessionId,
+      memberId,
+      departmentName: deptName,
+      attendanceMethod: 'Manual',
+      status,
+      checkedInAt,
+      recordedBy: ctx.userId,
+    };
+    return {
+      status: 'Recorded' as const,
+      originalCheckedInAt: checkedInAt,
+      store: await patchCachedStore((s) => ({
+        ...s,
+        attendanceEntries: [
+          entry,
+          ...s.attendanceEntries.filter((e) => !(e.serviceSessionId === sessionId && e.memberId === memberId)),
+        ],
+      })),
+    };
   },
 
   async updateAttendanceEntryStatus(entryId: string, status: AttendanceEntryStatus) {
@@ -1461,8 +2054,13 @@ export const supabaseApi = {
       .eq('id', entryId)
       .eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await logAudit(ctx, 'UPDATED_ATTENDANCE_STATUS', 'attendance', `Updated attendance status to ${status}`, entryId);
-    return { store: await loadSupabaseStore() };
+    logAuditAsync(ctx, 'UPDATED_ATTENDANCE_STATUS', 'attendance', `Updated attendance status to ${status}`, entryId);
+    return {
+      store: await patchCachedStore((s) => ({
+        ...s,
+        attendanceEntries: s.attendanceEntries.map((e) => (e.id === entryId ? { ...e, status } : e)),
+      })),
+    };
   },
 };
 

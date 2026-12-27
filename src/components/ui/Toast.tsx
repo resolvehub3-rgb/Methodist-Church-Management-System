@@ -1,9 +1,26 @@
-import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info, Loader2, X } from 'lucide-react';
 
 export interface ToastItem {
   id: string;
   message: string;
   variant: 'success' | 'error' | 'info';
+}
+
+export function ActivityBanner({ label }: { label: string | null }) {
+  if (!label) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] pointer-events-none px-4 max-w-[calc(100%-2rem)]"
+    >
+      <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#35145E] text-white border border-[#E8BD43]/60 shadow-xl text-[13px] font-semibold whitespace-nowrap">
+        <Loader2 className="w-4 h-4 text-[#E8BD43] animate-spin shrink-0" />
+        <span>{label}</span>
+      </div>
+    </div>
+  );
 }
 
 export function ToastStack({

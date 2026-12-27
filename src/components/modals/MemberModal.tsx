@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Fingerprint, RefreshCw, ShieldCheck, ShieldOff, Wifi, WifiOff } from 'lucide-react';
+import { Fingerprint, Loader2, RefreshCw, ShieldCheck, ShieldOff, Wifi, WifiOff } from 'lucide-react';
 import type {
   BiometricDevice,
   BiometricEnrollment,
@@ -667,9 +667,10 @@ export function MemberModal({
           <button
             type="submit"
             disabled={saving}
-            className="h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
           >
-            {saving ? 'Saving...' : editingMember ? 'Save Changes' : 'Register Member'}
+            {saving && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+            <span>{saving ? (editingMember ? 'Updating...' : 'Saving...') : editingMember ? 'Save Changes' : 'Register Member'}</span>
           </button>
         </div>
       </form>

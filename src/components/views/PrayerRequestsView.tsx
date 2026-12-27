@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Lock, Plus } from 'lucide-react';
+import { Loader2, Lock, Plus } from 'lucide-react';
 import { hasPermission, type GraceHubStore, type PrayerRequest, type PrayerStatus } from '../../types/gracehub';
 import { Modal } from '../ui/Modal';
 
@@ -17,6 +17,8 @@ export function PrayerRequestsView({ store, onCreate, onUpdate, onNotify }: Pray
   const [modalOpen, setModalOpen] = useState(false);
   const [activeNote, setActiveNote] = useState<PrayerRequest | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
 
   const [requesterName, setRequesterName] = useState('');
   const [category, setCategory] = useState<PrayerRequest['category']>('Healing');
@@ -42,21 +44,28 @@ export function PrayerRequestsView({ store, onCreate, onUpdate, onNotify }: Pray
       onNotify('Please complete requester, title, and prayer details.', 'error');
       return;
     }
-    await onCreate({
-      requesterName: requesterName.trim(),
-      category,
-      title: title.trim(),
-      requestText: requestText.trim(),
-      isConfidential,
-      assignedTo,
-      internalNotes: '',
-    });
-    setRequesterName('');
-    setTitle('');
-    setRequestText('');
-    setIsConfidential(false);
-    setModalOpen(false);
-    onNotify('Prayer request submitted.', 'success');
+    setSaving(true);
+    try {
+      await onCreate({
+        requesterName: requesterName.trim(),
+        category,
+        title: title.trim(),
+        requestText: requestText.trim(),
+        isConfidential,
+        assignedTo,
+        internalNotes: '',
+      });
+      setRequesterName('');
+      setTitle('');
+      setRequestText('');
+      setIsConfidential(false);
+      setModalOpen(false);
+      onNotify('Prayer request submitted.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to submit prayer request.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -188,7 +197,10 @@ export function PrayerRequestsView({ store, onCreate, onUpdate, onNotify }: Pray
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E8E4ED]">
             <button type="button" onClick={() => setModalOpen(false)} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold">Cancel</button>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Submit Request</button>
+            <button type="submit" disabled={saving} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {saving && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{saving ? 'Submitting...' : 'Submit Request'}</span>
+            </button>
           </div>
         </form>
       </Modal>
@@ -199,16 +211,26 @@ export function PrayerRequestsView({ store, onCreate, onUpdate, onNotify }: Pray
           onSubmit={async (e) => {
             e.preventDefault();
             if (!activeNote) return;
-            await onUpdate(activeNote.id, { internalNotes: noteDraft });
-            setActiveNote(null);
-            onNotify('Internal note saved.', 'success');
+            setSavingNote(true);
+            try {
+              await onUpdate(activeNote.id, { internalNotes: noteDraft });
+              setActiveNote(null);
+              onNotify('Internal note saved.', 'success');
+            } catch (err) {
+              onNotify(err instanceof Error ? err.message : 'Unable to save note.', 'error');
+            } finally {
+              setSavingNote(false);
+            }
           }}
           className="space-y-4"
         >
           <textarea rows={4} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} className="w-full p-3 rounded-xl border border-[#E8E4ED] text-sm" placeholder="Record prayer team follow-up or counseling notes..." />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setActiveNote(null)} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold">Cancel</button>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Note</button>
+            <button type="submit" disabled={savingNote} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {savingNote && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{savingNote ? 'Saving...' : 'Save Note'}</span>
+            </button>
           </div>
         </form>
       </Modal>

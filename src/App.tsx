@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import { AuthScreen } from './components/modals/AuthScreen';
@@ -6,7 +6,7 @@ import { CheckInKioskModal } from './components/modals/CheckInKioskModal';
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
 import { MemberModal } from './components/modals/MemberModal';
 import { ChurchLogoLoader } from './components/ui/ChurchLogoLoader';
-import { ToastStack, type ToastItem } from './components/ui/Toast';
+import { ActivityBanner, ToastStack, type ToastItem } from './components/ui/Toast';
 import { AttendanceView } from './components/views/AttendanceView';
 import { DashboardView } from './components/views/DashboardView';
 import { DonationsView } from './components/views/DonationsView';
@@ -21,7 +21,7 @@ import { SettingsView } from './components/views/SettingsView';
 import { VolunteersView } from './components/views/VolunteersView';
 import { api, subscribeToRealtime, type BiometricKioskEventPayload } from './lib/api';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { NeedsChurchSetupError } from './lib/supabaseAdapter';
+import { clearSupabaseCache, NeedsChurchSetupError } from './lib/supabaseAdapter';
 import { getMinistryOptions } from './data/ministries';
 import type { GraceHubStore, Member, MemberStatus, NavSection } from './types/gracehub';
 import { computeDashboardKPIs } from './utils/analytics';
@@ -55,6 +55,11 @@ export default function App() {
   const [latestKioskEvent, setLatestKioskEvent] = useState<BiometricKioskEventPayload | null>(null);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [activeTasks, setActiveTasks] = useState<Array<{ id: number; label: string }>>([]);
+  const taskIdRef = useRef(0);
+  const loadingStoreRef = useRef(false);
+  const pendingSyncRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((message: string, variant: ToastItem['variant'] = 'success') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -64,10 +69,27 @@ export default function App() {
     }, 3800);
   }, []);
 
+  const runAction = useCallback(async <T,>(label: string, fn: () => Promise<T>): Promise<T> => {
+    const id = ++taskIdRef.current;
+    setActiveTasks((prev) => [...prev, { id, label }]);
+    try {
+      return await fn();
+    } finally {
+      setActiveTasks((prev) => prev.filter((t) => t.id !== id));
+    }
+  }, []);
+
+  const activeStatusLabel = activeTasks.length > 0 ? activeTasks[activeTasks.length - 1].label : null;
+
   const loadStore = useCallback(async () => {
     if (isSupabaseConfigured && !hasSession) {
       return;
     }
+    if (loadingStoreRef.current) {
+      pendingSyncRef.current = true;
+      return;
+    }
+    loadingStoreRef.current = true;
     try {
       const res = await api.getStore();
       setStore(res.store);
@@ -81,8 +103,24 @@ export default function App() {
       } else {
         setLoadError(err instanceof Error ? err.message : 'Unable to reach Nazareth server.');
       }
+    } finally {
+      loadingStoreRef.current = false;
+      if (pendingSyncRef.current) {
+        pendingSyncRef.current = false;
+        void loadStore();
+      }
     }
   }, [hasSession]);
+
+  const scheduleRealtimeSync = useCallback(() => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void loadStore();
+    }, 250);
+  }, [loadStore]);
 
   // Monitor real Supabase Auth session when configured
   useEffect(() => {
@@ -102,6 +140,7 @@ export default function App() {
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       setHasSession(Boolean(session));
       if (!session) {
+        clearSupabaseCache();
         setStore(null);
         setNeedsChurchSetup(false);
       }
@@ -128,15 +167,19 @@ export default function App() {
     if (isSupabaseConfigured && !hasSession) return;
     loadStore();
     const unsubscribe = subscribeToRealtime(
-      () => {
-        loadStore();
-      },
+      scheduleRealtimeSync,
       (payload) => {
         setLatestKioskEvent(payload);
       },
     );
-    return unsubscribe;
-  }, [authReady, hasSession, loadStore]);
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      unsubscribe();
+    };
+  }, [authReady, hasSession, loadStore, scheduleRealtimeSync]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -164,6 +207,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     if (isSupabaseConfigured && supabase) {
+      clearSupabaseCache();
       await supabase.auth.signOut();
       setHasSession(false);
       setStore(null);
@@ -244,11 +288,11 @@ export default function App() {
 
   const handleSaveMember = async (payload: Record<string, unknown>, id?: string) => {
     if (id) {
-      const res = await api.updateMember(id, payload);
+      const res = await runAction('Updating member...', () => api.updateMember(id, payload));
       setStore(res.store);
       notify('Member profile updated.', 'success');
     } else {
-      const res = await api.createMember(payload);
+      const res = await runAction('Adding member...', () => api.createMember(payload));
       setStore(res.store);
       notify('New member registered successfully.', 'success');
     }
@@ -332,17 +376,19 @@ export default function App() {
                 setMemberModalOpen(true);
               }}
               onUpdateStatus={async (id: string, status: MemberStatus) => {
-                const res = await api.updateMember(id, { status });
+                const res = await runAction(`Updating member to ${status}...`, () => api.updateMember(id, { status }));
                 setStore(res.store);
                 notify(`Member marked as ${status}.`, 'info');
               }}
               onDelete={async (id: string) => {
-                const res = await api.deleteMember(id);
+                const res = await runAction('Removing member...', () => api.deleteMember(id));
                 setStore(res.store);
                 notify('Member removed.', 'info');
               }}
               onImportCSV={async (rows) => {
-                const res = await api.importMembers(rows as Record<string, unknown>[]);
+                const res = await runAction(`Uploading ${rows.length} member(s)...`, () =>
+                  api.importMembers(rows as Record<string, unknown>[]),
+                );
                 setStore(res.store);
                 return res.count;
               }}
@@ -353,10 +399,14 @@ export default function App() {
           {activeSection === 'ministries' && (
             <MinistriesView
               store={store}
-              onCreate={async (p) => { setStore((await api.createMinistry(p)).store); }}
-              onUpdate={async (id, p) => { setStore((await api.updateMinistry(id, p)).store); }}
+              onCreate={async (p) => {
+                setStore((await runAction('Adding ministry...', () => api.createMinistry(p))).store);
+              }}
+              onUpdate={async (id, p) => {
+                setStore((await runAction('Updating ministry...', () => api.updateMinistry(id, p))).store);
+              }}
               onDelete={async (id) => {
-                setStore((await api.deleteMinistry(id)).store);
+                setStore((await runAction('Removing ministry...', () => api.deleteMinistry(id))).store);
                 notify('Ministry removed.', 'info');
               }}
               onNotify={notify}
@@ -368,10 +418,14 @@ export default function App() {
               store={store}
               addModalOpen={eventModalOpen}
               onSetAddModalOpen={setEventModalOpen}
-              onCreate={async (p) => { setStore((await api.createEvent(p)).store); }}
-              onUpdate={async (id, p) => { setStore((await api.updateEvent(id, p)).store); }}
+              onCreate={async (p) => {
+                setStore((await runAction('Scheduling event...', () => api.createEvent(p))).store);
+              }}
+              onUpdate={async (id, p) => {
+                setStore((await runAction('Updating event...', () => api.updateEvent(id, p))).store);
+              }}
               onDelete={async (id) => {
-                setStore((await api.deleteEvent(id)).store);
+                setStore((await runAction('Deleting event...', () => api.deleteEvent(id))).store);
                 notify('Event deleted.', 'info');
               }}
               onNotify={notify}
@@ -381,12 +435,20 @@ export default function App() {
           {activeSection === 'donations' && (
             <DonationsView
               store={store}
-              onCreateDonation={async (p) => { setStore((await api.createDonation(p)).store); }}
-              onVerifyDonation={async (id, status) => { setStore((await api.verifyDonation(id, status)).store); }}
-              onCreateExpense={async (p) => { setStore((await api.createExpense(p)).store); }}
-              onCreatePledge={async (p) => { setStore((await api.createPledge(p)).store); }}
+              onCreateDonation={async (p) => {
+                setStore((await runAction('Recording donation...', () => api.createDonation(p))).store);
+              }}
+              onVerifyDonation={async (id, status) => {
+                setStore((await runAction(`${status === 'Verified' ? 'Verifying' : 'Rejecting'} donation...`, () => api.verifyDonation(id, status))).store);
+              }}
+              onCreateExpense={async (p) => {
+                setStore((await runAction('Saving expense...', () => api.createExpense(p))).store);
+              }}
+              onCreatePledge={async (p) => {
+                setStore((await runAction('Creating pledge...', () => api.createPledge(p))).store);
+              }}
               onRecordPledgePayment={async (id, amount) => {
-                setStore((await api.recordPledgePayment(id, amount)).store);
+                setStore((await runAction('Recording pledge payment...', () => api.recordPledgePayment(id, amount))).store);
                 notify('Pledge payment logged.', 'success');
               }}
               onNotify={notify}
@@ -396,25 +458,35 @@ export default function App() {
           {activeSection === 'attendance' && (
             <AttendanceView
               store={store}
-              onRecord={async (p) => { setStore((await api.recordAttendance(p)).store); }}
-              onCreateSession={async (p) => { setStore((await api.createAttendanceSession(p)).store); }}
-              onCloseSession={async (id) => { setStore((await api.closeAttendanceSession(id)).store); }}
-              onActivateSession={async (id) => { setStore((await api.activateAttendanceSession(id)).store); }}
+              onRecord={async (p) => {
+                setStore((await runAction('Saving attendance...', () => api.recordAttendance(p))).store);
+              }}
+              onCreateSession={async (p) => {
+                setStore((await runAction('Starting attendance session...', () => api.createAttendanceSession(p))).store);
+              }}
+              onCloseSession={async (id) => {
+                setStore((await runAction('Closing session...', () => api.closeAttendanceSession(id))).store);
+              }}
+              onActivateSession={async (id) => {
+                setStore((await runAction('Activating session...', () => api.activateAttendanceSession(id))).store);
+              }}
               onManualCheckIn={async (sessionId, memberId, status) => {
-                const res = await api.recordManualSessionCheckIn(sessionId, memberId, status);
+                const res = await runAction('Recording check-in...', () =>
+                  api.recordManualSessionCheckIn(sessionId, memberId, status),
+                );
                 setStore(res.store);
                 return { status: res.status, originalCheckedInAt: res.originalCheckedInAt };
               }}
               onUpdateEntryStatus={async (entryId, status) => {
-                setStore((await api.updateAttendanceEntryStatus(entryId, status)).store);
+                setStore((await runAction('Updating attendance status...', () => api.updateAttendanceEntryStatus(entryId, status))).store);
               }}
               onRegisterDevice={async (payload) => {
-                const res = await api.registerBiometricDevice(payload);
+                const res = await runAction('Registering scanner...', () => api.registerBiometricDevice(payload));
                 await loadStore();
                 return res;
               }}
               onRevokeDevice={async (deviceId) => {
-                await api.revokeBiometricDevice(deviceId);
+                await runAction('Disabling scanner...', () => api.revokeBiometricDevice(deviceId));
                 await loadStore();
               }}
               onOpenKiosk={() => setKioskOpen(true)}
@@ -425,8 +497,12 @@ export default function App() {
           {activeSection === 'prayer-requests' && (
             <PrayerRequestsView
               store={store}
-              onCreate={async (p) => { setStore((await api.createPrayerRequest(p)).store); }}
-              onUpdate={async (id, p) => { setStore((await api.updatePrayerRequest(id, p)).store); }}
+              onCreate={async (p) => {
+                setStore((await runAction('Submitting prayer request...', () => api.createPrayerRequest(p))).store);
+              }}
+              onUpdate={async (id, p) => {
+                setStore((await runAction('Updating prayer request...', () => api.updatePrayerRequest(id, p))).store);
+              }}
               onNotify={notify}
             />
           )}
@@ -436,9 +512,15 @@ export default function App() {
               store={store}
               seriesModalOpen={seriesModalOpen}
               onSetSeriesModalOpen={setSeriesModalOpen}
-              onCreateSeries={async (p) => { setStore((await api.createSermonSeries(p)).store); }}
-              onCreateSermon={async (p) => { setStore((await api.createSermon(p)).store); }}
-              onUpdateSermon={async (id, p) => { setStore((await api.updateSermon(id, p)).store); }}
+              onCreateSeries={async (p) => {
+                setStore((await runAction('Creating sermon series...', () => api.createSermonSeries(p))).store);
+              }}
+              onCreateSermon={async (p) => {
+                setStore((await runAction('Uploading sermon...', () => api.createSermon(p))).store);
+              }}
+              onUpdateSermon={async (id, p) => {
+                setStore((await runAction('Updating sermon...', () => api.updateSermon(id, p))).store);
+              }}
               onNotify={notify}
             />
           )}
@@ -446,8 +528,12 @@ export default function App() {
           {activeSection === 'volunteers' && (
             <VolunteersView
               store={store}
-              onCreateVolunteer={async (p) => { setStore((await api.createVolunteer(p)).store); }}
-              onCreateAssignment={async (p) => { setStore((await api.createAssignment(p)).store); }}
+              onCreateVolunteer={async (p) => {
+                setStore((await runAction('Registering volunteer...', () => api.createVolunteer(p))).store);
+              }}
+              onCreateAssignment={async (p) => {
+                setStore((await runAction('Assigning volunteer duty...', () => api.createAssignment(p))).store);
+              }}
               onNotify={notify}
             />
           )}
@@ -459,10 +545,18 @@ export default function App() {
           {activeSection === 'settings' && (
             <SettingsView
               store={store}
-              onUpdateSettings={async (p) => { setStore((await api.updateSettings(p)).store); }}
-              onAddBranch={async (p) => { setStore((await api.addBranch(p)).store); }}
-              onUpdateProfile={async (p) => { setStore((await api.updateProfile(p)).store); }}
-              onInviteUser={async (p) => { setStore((await api.inviteUser(p)).store); }}
+              onUpdateSettings={async (p) => {
+                setStore((await runAction('Updating church settings...', () => api.updateSettings(p))).store);
+              }}
+              onAddBranch={async (p) => {
+                setStore((await runAction('Adding branch...', () => api.addBranch(p))).store);
+              }}
+              onUpdateProfile={async (p) => {
+                setStore((await runAction('Updating profile...', () => api.updateProfile(p))).store);
+              }}
+              onInviteUser={async (p) => {
+                setStore((await runAction('Adding administrator...', () => api.inviteUser(p))).store);
+              }}
               onNotify={notify}
             />
           )}
@@ -490,11 +584,11 @@ export default function App() {
         biometricEnrollments={store.biometricEnrollments}
         onSubmit={handleSaveMember}
         onInitiateEnrollment={async (payload) => {
-          await api.initiateBiometricEnrollment(payload);
+          await runAction('Enrolling fingerprint...', () => api.initiateBiometricEnrollment(payload));
           await loadStore();
         }}
         onRevokeEnrollment={async (memberId) => {
-          await api.revokeBiometricEnrollment(memberId);
+          await runAction('Disabling fingerprint...', () => api.revokeBiometricEnrollment(memberId));
           await loadStore();
         }}
         onNotify={notify}
@@ -508,6 +602,8 @@ export default function App() {
         latestEvent={latestKioskEvent}
         churchName={store.churchSettings.churchName || 'Nazareth'}
       />
+
+      <ActivityBanner label={activeStatusLabel} />
 
       <ToastStack
         toasts={toasts}

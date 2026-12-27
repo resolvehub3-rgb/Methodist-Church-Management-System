@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Download, ShieldCheck } from 'lucide-react';
+import { Download, Loader2, ShieldCheck } from 'lucide-react';
 import {
   ROLE_LABELS,
   ROLE_PERMISSIONS,
@@ -45,32 +45,50 @@ export function SettingsView({
   const [invEmail, setInvEmail] = useState('');
   const [invPhone, setInvPhone] = useState('');
   const [invRole, setInvRole] = useState<UserRoleCode>('finance_officer');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingInvite, setSavingInvite] = useState(false);
 
   const handleSaveChurch = async (e: FormEvent) => {
     e.preventDefault();
-    await onUpdateSettings({
-      churchName,
-      address,
-      phone,
-      email,
-      website,
-      currency,
-      currencySymbol: currency === 'GHS' ? 'GH₵' : currency,
-      timezone,
-      requireDonationVerification: requireVerify,
-    });
-    onNotify('Church settings saved.', 'success');
+    setSavingSettings(true);
+    try {
+      await onUpdateSettings({
+        churchName,
+        address,
+        phone,
+        email,
+        website,
+        currency,
+        currencySymbol: currency === 'GHS' ? 'GH₵' : currency,
+        timezone,
+        requireDonationVerification: requireVerify,
+      });
+      onNotify('Church settings saved.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save settings.', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
-    await onUpdateProfile({ fullName: profName, email: profEmail, phone: profPhone });
-    onNotify('Administrator profile updated.', 'success');
+    setSavingProfile(true);
+    try {
+      await onUpdateProfile({ fullName: profName, email: profEmail, phone: profPhone });
+      onNotify('Administrator profile updated.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update profile.', 'error');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
     if (!invName.trim() || !invEmail.trim() || !invPhone.trim()) return;
+    setSavingInvite(true);
     try {
       await onInviteUser({
         fullName: invName.trim(),
@@ -86,6 +104,8 @@ export function SettingsView({
       onNotify('Administrator account added.', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to add administrator.', 'error');
+    } finally {
+      setSavingInvite(false);
     }
   };
 
@@ -163,7 +183,10 @@ export function SettingsView({
               Require treasury verification before counting donations in totals
             </label>
             <div className="pt-2">
-              <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Settings</button>
+              <button type="submit" disabled={savingSettings} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+                {savingSettings && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+                <span>{savingSettings ? 'Updating...' : 'Save Settings'}</span>
+              </button>
             </div>
           </form>
 
@@ -191,7 +214,10 @@ export function SettingsView({
           <div><label className="block text-xs font-semibold mb-1">Full Name</label><input value={profName} onChange={(e) => setProfName(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" /></div>
           <div><label className="block text-xs font-semibold mb-1">Email</label><input type="email" value={profEmail} onChange={(e) => setProfEmail(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" /></div>
           <div><label className="block text-xs font-semibold mb-1">Phone</label><input value={profPhone} onChange={(e) => setProfPhone(e.target.value)} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" /></div>
-          <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Update Profile</button>
+          <button type="submit" disabled={savingProfile} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+            {savingProfile && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+            <span>{savingProfile ? 'Updating...' : 'Update Profile'}</span>
+          </button>
         </form>
       )}
 
@@ -230,7 +256,10 @@ export function SettingsView({
             <select value={invRole} onChange={(e) => setInvRole(e.target.value as UserRoleCode)} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] bg-white text-sm">
               {Object.entries(ROLE_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
-            <button type="submit" className="w-full h-10 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Add User</button>
+            <button type="submit" disabled={savingInvite} className="w-full inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {savingInvite && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{savingInvite ? 'Adding...' : 'Add User'}</span>
+            </button>
           </form>
         </div>
       )}

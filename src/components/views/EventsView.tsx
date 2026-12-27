@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Clock,
   Edit3,
+  Loader2,
   MapPin,
   Plus,
   Repeat,
@@ -35,6 +36,7 @@ export function EventsView({
   const [view, setView] = useState<'monthly' | 'weekly' | 'daily' | 'list'>('monthly');
   const [cursorDate, setCursorDate] = useState(() => new Date());
   const [editing, setEditing] = useState<ChurchEvent | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -93,6 +95,7 @@ export function EventsView({
       colorScheme: category === 'Youth' || category === 'Outreach' ? 'gold' : 'purple',
       attendeesCount: editing?.attendeesCount ?? 0,
     };
+    setSaving(true);
     try {
       if (editing) {
         await onUpdate(editing.id, payload);
@@ -105,6 +108,8 @@ export function EventsView({
       onSetAddModalOpen(false);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to save event.', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -552,7 +557,10 @@ export function EventsView({
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E8E4ED]">
             <button type="button" onClick={() => { setEditing(null); onSetAddModalOpen(false); }} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold">Cancel</button>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">{editing ? 'Save Changes' : 'Schedule Event'}</button>
+            <button type="submit" disabled={saving} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {saving && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{saving ? (editing ? 'Updating...' : 'Scheduling...') : editing ? 'Save Changes' : 'Schedule Event'}</span>
+            </button>
           </div>
         </form>
       </Modal>

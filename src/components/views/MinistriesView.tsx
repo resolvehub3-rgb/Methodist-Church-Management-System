@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Download, MapPin, Plus, Trash2, Users, Calendar } from 'lucide-react';
+import { Download, Loader2, MapPin, Plus, Trash2, Users, Calendar } from 'lucide-react';
 import type { GraceHubStore } from '../../types/gracehub';
 import { mergeWithDefaultMinistries, type MergedMinistry } from '../../data/ministries';
 import { exportToCSV } from '../../utils/analytics';
@@ -29,6 +29,9 @@ export function MinistriesView({
   const [location, setLocation] = useState('');
   const [accentColor, setAccentColor] = useState<'purple' | 'gold'>('purple');
   const [selectedMinistryName, setSelectedMinistryName] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingMemberId, setTogglingMemberId] = useState<string | null>(null);
 
   const activeMembers = useMemo(
     () => store.members.filter((m) => m.status !== 'Archived'),
@@ -97,14 +100,21 @@ export function MinistriesView({
       memberIds: editing?.memberIds ?? [],
       activities: editing?.activities ?? [],
     };
-    if (editing && editing.persisted) {
-      await onUpdate(editing.id, payload);
-      onNotify('Ministry updated.', 'success');
-    } else {
-      await onCreate(payload);
-      onNotify(editing ? `${name.trim()} updated.` : 'New ministry created.', 'success');
+    setSaving(true);
+    try {
+      if (editing && editing.persisted) {
+        await onUpdate(editing.id, payload);
+        onNotify('Ministry updated.', 'success');
+      } else {
+        await onCreate(payload);
+        onNotify(editing ? `${name.trim()} updated.` : 'New ministry created.', 'success');
+      }
+      setModalOpen(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save ministry.', 'error');
+    } finally {
+      setSaving(false);
     }
-    setModalOpen(false);
   };
 
   const toggleMemberInMinistry = async (ministry: MergedMinistry, memberId: string) => {
@@ -113,19 +123,26 @@ export function MinistriesView({
       ? ministry.memberIds.filter((id) => id !== memberId)
       : [...ministry.memberIds, memberId];
 
-    if (ministry.persisted) {
-      await onUpdate(ministry.id, { memberIds: nextIds });
-    } else {
-      await onCreate({
-        name: ministry.name,
-        description: ministry.description || `${ministry.name} department activities.`,
-        leaderName: ministry.leaderName || 'Unassigned',
-        meetingSchedule: ministry.meetingSchedule || 'TBD',
-        location: ministry.location || 'Main Sanctuary',
-        accentColor: ministry.accentColor,
-        memberIds: nextIds,
-        activities: ministry.activities ?? [],
-      });
+    setTogglingMemberId(memberId);
+    try {
+      if (ministry.persisted) {
+        await onUpdate(ministry.id, { memberIds: nextIds });
+      } else {
+        await onCreate({
+          name: ministry.name,
+          description: ministry.description || `${ministry.name} department activities.`,
+          leaderName: ministry.leaderName || 'Unassigned',
+          meetingSchedule: ministry.meetingSchedule || 'TBD',
+          location: ministry.location || 'Main Sanctuary',
+          accentColor: ministry.accentColor,
+          memberIds: nextIds,
+          activities: ministry.activities ?? [],
+        });
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update roster.', 'error');
+    } finally {
+      setTogglingMemberId(null);
     }
   };
 
@@ -197,11 +214,21 @@ export function MinistriesView({
                 {min.persisted && (
                   <button
                     type="button"
-                    onClick={() => onDelete(min.id)}
+                    disabled={deletingId === min.id}
+                    onClick={async () => {
+                      setDeletingId(min.id);
+                      try {
+                        await onDelete(min.id);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Unable to remove ministry.', 'error');
+                      } finally {
+                        setDeletingId(null);
+                      }
+                    }}
                     aria-label={`Delete ${min.name}`}
-                    className="p-1.5 rounded-lg text-[#777381] hover:text-[#9B2C3B] hover:bg-red-50"
+                    className="p-1.5 rounded-lg text-[#777381] hover:text-[#9B2C3B] hover:bg-red-50 disabled:opacity-50"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    {deletingId === min.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                   </button>
                 )}
               </div>
@@ -295,7 +322,10 @@ export function MinistriesView({
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E8E4ED]">
             <button type="button" onClick={() => setModalOpen(false)} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold">Cancel</button>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">{editing ? 'Save Changes' : 'Create Ministry'}</button>
+            <button type="submit" disabled={saving} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {saving && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{saving ? (editing ? 'Updating...' : 'Saving...') : editing ? 'Save Changes' : 'Create Ministry'}</span>
+            </button>
           </div>
         </form>
       </Modal>
@@ -325,12 +355,16 @@ export function MinistriesView({
                       <input
                         type="checkbox"
                         checked={checked}
+                        disabled={togglingMemberId === member.id}
                         onChange={() => toggleMemberInMinistry(selectedMinistry, member.id)}
                         className="w-4 h-4 accent-[#35145E]"
                       />
                       <span className="text-sm font-medium text-[#292333]">{member.firstName} {member.lastName}</span>
                     </span>
-                    <span className="text-xs text-[#777381]">{member.branch}</span>
+                    <span className="text-xs text-[#777381] inline-flex items-center gap-1.5">
+                      {togglingMemberId === member.id && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4D2380]" />}
+                      {togglingMemberId === member.id ? 'Updating...' : member.branch}
+                    </span>
                   </label>
                 );
               })

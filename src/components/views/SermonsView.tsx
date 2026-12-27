@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { BookOpen, Clock, Play, Plus } from 'lucide-react';
+import { BookOpen, Clock, Loader2, Play, Plus } from 'lucide-react';
 import type { GraceHubStore, Sermon, SermonStatus } from '../../types/gracehub';
 import { Modal } from '../ui/Modal';
 
@@ -25,6 +25,8 @@ export function SermonsView({
   const [sermonModalOpen, setSermonModalOpen] = useState(false);
   const [selectedSermon, setSelectedSermon] = useState<Sermon | null>(null);
   const [search, setSearch] = useState('');
+  const [savingSeries, setSavingSeries] = useState(false);
+  const [savingSermon, setSavingSermon] = useState(false);
 
   // Series form
   const [sTitle, setSTitle] = useState('');
@@ -52,42 +54,56 @@ export function SermonsView({
   const handleSeriesSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!sTitle.trim() || !sScripture.trim()) return;
-    await onCreateSeries({
-      title: sTitle.trim(),
-      theme: sTheme.trim() || sTitle.trim(),
-      scriptureFocus: sScripture.trim(),
-      startDate: sStart,
-      endDate: sEnd,
-      description: sDesc.trim(),
-    });
-    setSTitle('');
-    setSTheme('');
-    setSScripture('');
-    setSDesc('');
-    onSetSeriesModalOpen(false);
-    onNotify('Sermon series planned.', 'success');
+    setSavingSeries(true);
+    try {
+      await onCreateSeries({
+        title: sTitle.trim(),
+        theme: sTheme.trim() || sTitle.trim(),
+        scriptureFocus: sScripture.trim(),
+        startDate: sStart,
+        endDate: sEnd,
+        description: sDesc.trim(),
+      });
+      setSTitle('');
+      setSTheme('');
+      setSScripture('');
+      setSDesc('');
+      onSetSeriesModalOpen(false);
+      onNotify('Sermon series planned.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save series.', 'error');
+    } finally {
+      setSavingSeries(false);
+    }
   };
 
   const handleSermonSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !bibleRef.trim()) return;
-    await onCreateSermon({
-      seriesId: seriesId || undefined,
-      title: title.trim(),
-      preacher: preacher.trim(),
-      bibleReference: bibleRef.trim(),
-      date,
-      summary: summary.trim(),
-      notes: notes.trim(),
-      status,
-      durationMinutes: 40,
-    });
-    setTitle('');
-    setBibleRef('');
-    setSummary('');
-    setNotes('');
-    setSermonModalOpen(false);
-    onNotify('Sermon saved to library.', 'success');
+    setSavingSermon(true);
+    try {
+      await onCreateSermon({
+        seriesId: seriesId || undefined,
+        title: title.trim(),
+        preacher: preacher.trim(),
+        bibleReference: bibleRef.trim(),
+        date,
+        summary: summary.trim(),
+        notes: notes.trim(),
+        status,
+        durationMinutes: 40,
+      });
+      setTitle('');
+      setBibleRef('');
+      setSummary('');
+      setNotes('');
+      setSermonModalOpen(false);
+      onNotify('Sermon saved to library.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to upload sermon.', 'error');
+    } finally {
+      setSavingSermon(false);
+    }
   };
 
   return (
@@ -202,7 +218,10 @@ export function SermonsView({
           <textarea rows={3} value={sDesc} onChange={(e) => setSDesc(e.target.value)} placeholder="Series overview & objectives" className="w-full p-3 rounded-xl border border-[#E8E4ED] text-sm" />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => onSetSeriesModalOpen(false)} className="h-10 px-4 rounded-xl border border-[#E8E4ED] text-sm font-semibold">Cancel</button>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Series</button>
+            <button type="submit" disabled={savingSeries} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {savingSeries && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{savingSeries ? 'Saving...' : 'Save Series'}</span>
+            </button>
           </div>
         </form>
       </Modal>
@@ -227,7 +246,10 @@ export function SermonsView({
               <option value="Draft">Draft</option>
               <option value="Published">Published</option>
             </select>
-            <button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Sermon</button>
+            <button type="submit" disabled={savingSermon} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {savingSermon && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{savingSermon ? 'Uploading...' : 'Save Sermon'}</span>
+            </button>
           </div>
         </form>
       </Modal>

@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Calendar, Plus } from 'lucide-react';
+import { Calendar, Loader2, Plus } from 'lucide-react';
 import type { GraceHubStore } from '../../types/gracehub';
 import { CHURCH_MINISTRIES, getMinistryOptions } from '../../data/ministries';
 import { Avatar } from '../ui/Avatar';
@@ -20,6 +20,8 @@ export function VolunteersView({
 }: VolunteersViewProps) {
   const [volModal, setVolModal] = useState(false);
   const [assignModal, setAssignModal] = useState(false);
+  const [savingVol, setSavingVol] = useState(false);
+  const [savingAssign, setSavingAssign] = useState(false);
 
   const ministryOptions = useMemo(() => getMinistryOptions(store.ministries), [store.ministries]);
   const [fullName, setFullName] = useState('');
@@ -37,22 +39,36 @@ export function VolunteersView({
   const handleVolunteerSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!fullName.trim() || !phone.trim()) return;
-    await onCreateVolunteer({ fullName, phone, email, ministry, skills, availability, status: 'Active' });
-    setFullName('');
-    setPhone('');
-    setEmail('');
-    setSkills('');
-    setVolModal(false);
-    onNotify('Volunteer registered.', 'success');
+    setSavingVol(true);
+    try {
+      await onCreateVolunteer({ fullName, phone, email, ministry, skills, availability, status: 'Active' });
+      setFullName('');
+      setPhone('');
+      setEmail('');
+      setSkills('');
+      setVolModal(false);
+      onNotify('Volunteer registered.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save volunteer.', 'error');
+    } finally {
+      setSavingVol(false);
+    }
   };
 
   const handleAssignSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!volId || !duty.trim()) return;
-    await onCreateAssignment({ volunteerId: volId, duty, dutyDate, eventTitle, status: 'Assigned' });
-    setDuty('');
-    setAssignModal(false);
-    onNotify('Duty assigned.', 'success');
+    setSavingAssign(true);
+    try {
+      await onCreateAssignment({ volunteerId: volId, duty, dutyDate, eventTitle, status: 'Assigned' });
+      setDuty('');
+      setAssignModal(false);
+      onNotify('Duty assigned.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to assign duty.', 'error');
+    } finally {
+      setSavingAssign(false);
+    }
   };
 
   return (
@@ -141,7 +157,12 @@ export function VolunteersView({
             <input required value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="Availability" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
           </div>
           <input value={skills} onChange={(e) => setSkills(e.target.value)} placeholder="Skills (e.g. Sound, Hospitality, Teaching)" className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
-          <div className="flex justify-end gap-2"><button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Save Volunteer</button></div>
+          <div className="flex justify-end gap-2">
+            <button type="submit" disabled={savingVol} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {savingVol && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{savingVol ? 'Saving...' : 'Save Volunteer'}</span>
+            </button>
+          </div>
         </form>
       </Modal>
 
@@ -155,7 +176,12 @@ export function VolunteersView({
             <input required value={eventTitle} onChange={(e) => setEventTitle(e.target.value)} placeholder="Event Name" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <input type="date" value={dutyDate} onChange={(e) => setDutyDate(e.target.value)} className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
           </div>
-          <div className="flex justify-end gap-2"><button type="submit" className="h-10 px-5 rounded-xl bg-[#35145E] text-white text-sm font-semibold">Assign Duty</button></div>
+          <div className="flex justify-end gap-2">
+            <button type="submit" disabled={savingAssign} className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+              {savingAssign && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
+              <span>{savingAssign ? 'Assigning...' : 'Assign Duty'}</span>
+            </button>
+          </div>
         </form>
       </Modal>
     </div>
