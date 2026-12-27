@@ -41,6 +41,25 @@ jobs:
       - name: Install Electron packaging tools (CI only, without modifying lockfile)
         run: bun add --dev --no-save --trust electron electron-builder
 
+      - name: Ensure Windows installer icon assets exist
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "build")) {
+            New-Item -ItemType Directory -Path "build" | Out-Null
+          }
+          if (-not (Test-Path "build\icon.ico") -and (Test-Path "electron\icon.ico")) {
+            Copy-Item "electron\icon.ico" "build\icon.ico" -Force
+            Write-Host "Restored build\icon.ico from electron\icon.ico"
+          }
+          if (-not (Test-Path "build\icon.png") -and (Test-Path "electron\icon.png")) {
+            Copy-Item "electron\icon.png" "build\icon.png" -Force
+            Write-Host "Restored build\icon.png from electron\icon.png"
+          }
+          if (-not (Test-Path "build\icon.ico") -or (Get-Item "build\icon.ico").Length -eq 0) {
+            throw "Required Windows icon build\icon.ico is missing or empty."
+          }
+          Write-Host "Verified build\icon.ico ($((Get-Item 'build\icon.ico').Length) bytes)"
+
       - name: Package Nazareth-Church-System-Setup.exe
         run: npx --no-install electron-builder --win nsis --x64 --config electron-builder.yml --publish never
 
