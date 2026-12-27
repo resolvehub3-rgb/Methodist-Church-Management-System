@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Calendar, Plus } from 'lucide-react';
 import type { GraceHubStore } from '../../types/gracehub';
+import { CHURCH_MINISTRIES, getMinistryOptions } from '../../data/ministries';
 import { Avatar } from '../ui/Avatar';
 import { Modal } from '../ui/Modal';
 
@@ -20,10 +21,11 @@ export function VolunteersView({
   const [volModal, setVolModal] = useState(false);
   const [assignModal, setAssignModal] = useState(false);
 
+  const ministryOptions = useMemo(() => getMinistryOptions(store.ministries), [store.ministries]);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [ministry, setMinistry] = useState(store.ministries[0]?.name ?? 'General Fellowship');
+  const [ministry, setMinistry] = useState(ministryOptions[0] ?? CHURCH_MINISTRIES[0]);
   const [skills, setSkills] = useState('');
   const [availability, setAvailability] = useState('Sundays');
 
@@ -132,11 +134,9 @@ export function VolunteersView({
             <input required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone *" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <select value={ministry} onChange={(e) => setMinistry(e.target.value)} className="h-10 px-3 rounded-xl border border-[#E8E4ED] bg-white text-sm">
-              {store.ministries.length === 0 ? (
-                <option value="General Fellowship">General Fellowship</option>
-              ) : (
-                store.ministries.map((m) => <option key={m.id}>{m.name}</option>)
-              )}
+              {ministryOptions.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
             </select>
             <input required value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="Availability" className="h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
           </div>

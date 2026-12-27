@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Fingerprint, RefreshCw, ShieldCheck, ShieldOff, Wifi, WifiOff } from 'lucide-react';
 import type {
   BiometricDevice,
@@ -8,6 +8,7 @@ import type {
   Member,
   MemberStatus,
 } from '../../types/gracehub';
+import { CHURCH_MINISTRIES, getMinistryOptions, isRemovedDefaultMinistry } from '../../data/ministries';
 import { validateMemberInput } from '../../utils/analytics';
 import { getMemberBiometricEnrollment, isDeviceOnline } from '../../utils/biometric';
 import { Modal } from '../ui/Modal';
@@ -76,7 +77,7 @@ export function MemberModal({
   const [occupation, setOccupation] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [dateJoined, setDateJoined] = useState(new Date().toISOString().slice(0, 10));
-  const [ministry, setMinistry] = useState('General Fellowship');
+  const [ministry, setMinistry] = useState(CHURCH_MINISTRIES[0]);
   const [branch, setBranch] = useState('Mamprobi Circuit');
   const [status, setStatus] = useState<MemberStatus>('Active');
   const [notes, setNotes] = useState('');
@@ -100,6 +101,17 @@ export function MemberModal({
   const selectedDevice = activeDevices.find((d) => d.id === selectedDeviceId) ?? activeDevices[0];
   const selectedDeviceOnline = selectedDevice ? isDeviceOnline(selectedDevice) : false;
 
+  const ministryOptions = useMemo(
+    () =>
+      getMinistryOptions(
+        ministries,
+        editingMember && !isRemovedDefaultMinistry(editingMember.ministry)
+          ? editingMember.ministry
+          : undefined,
+      ),
+    [ministries, editingMember],
+  );
+
   useEffect(() => {
     if (open) {
       setErrors({});
@@ -118,7 +130,11 @@ export function MemberModal({
         setOccupation(editingMember.occupation ?? '');
         setEmergencyContact(editingMember.emergencyContact ?? '');
         setDateJoined(editingMember.dateJoined);
-        setMinistry(editingMember.ministry);
+        setMinistry(
+          editingMember.ministry && !isRemovedDefaultMinistry(editingMember.ministry)
+            ? editingMember.ministry
+            : ministryOptions[0] ?? CHURCH_MINISTRIES[0],
+        );
         setBranch(editingMember.branch || 'Mamprobi Circuit');
         setStatus(editingMember.status);
         setNotes(editingMember.notes ?? '');
@@ -134,7 +150,7 @@ export function MemberModal({
         setOccupation('');
         setEmergencyContact('');
         setDateJoined(new Date().toISOString().slice(0, 10));
-        setMinistry(ministries[0] ?? 'General Fellowship');
+        setMinistry(ministryOptions[0] ?? CHURCH_MINISTRIES[0]);
         setBranch('Mamprobi Circuit');
         setStatus('New');
         setNotes('');
@@ -142,7 +158,7 @@ export function MemberModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editingMember, ministries, branches]);
+  }, [open, editingMember, ministryOptions, branches]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -362,10 +378,9 @@ export function MemberModal({
               onChange={(e) => setMinistry(e.target.value)}
               className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] bg-white text-sm"
             >
-              {ministries.map((m) => (
+              {ministryOptions.map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
-              <option value="General Fellowship">General Fellowship</option>
             </select>
           </div>
 

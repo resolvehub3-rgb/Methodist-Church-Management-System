@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { GraceHubStore, Member, MemberStatus } from '../../types/gracehub';
+import { getMinistryOptions } from '../../data/ministries';
 import { exportToCSV, formatGHS, parseMembersCSV } from '../../utils/analytics';
 import { Avatar } from '../ui/Avatar';
 import { Modal } from '../ui/Modal';
@@ -48,7 +49,7 @@ export function MembersView({
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const ministries = useMemo(() => store.ministries.map((m) => m.name), [store.ministries]);
+  const ministries = useMemo(() => getMinistryOptions(store.ministries), [store.ministries]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

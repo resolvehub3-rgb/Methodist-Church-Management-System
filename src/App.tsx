@@ -22,6 +22,7 @@ import { VolunteersView } from './components/views/VolunteersView';
 import { api, subscribeToRealtime, type BiometricKioskEventPayload } from './lib/api';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { NeedsChurchSetupError } from './lib/supabaseAdapter';
+import { getMinistryOptions } from './data/ministries';
 import type { GraceHubStore, Member, MemberStatus, NavSection } from './types/gracehub';
 import { computeDashboardKPIs } from './utils/analytics';
 
@@ -483,7 +484,7 @@ export default function App() {
           setEditingMember(null);
         }}
         editingMember={editingMember}
-        ministries={store.ministries.map((m) => m.name)}
+        ministries={getMinistryOptions(store.ministries)}
         branches={store.churchSettings.branches.map((b) => b.name)}
         biometricDevices={store.biometricDevices}
         biometricEnrollments={store.biometricEnrollments}

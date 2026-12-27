@@ -167,7 +167,7 @@ export function evaluateCheckIn(input: CheckInDecisionInput): CheckInDecisionRes
     outcome: 'Recorded',
     memberId: member.id,
     sessionId: session.id,
-    departmentName: member.ministry || 'General Fellowship',
+    departmentName: member.ministry || 'Unassigned',
     checkedInAt: eventTimestamp,
   };
 }
@@ -299,13 +299,13 @@ export function computeDepartmentAttendance(
     };
   });
 
-  // Include members under "General Fellowship" if not already listed as a ministry record
+  // Include members whose ministry is not already listed as a ministry record
   const knownNames = new Set(ministries.map((m) => m.name.toLowerCase()));
-  const ungrouped = activeMembers.filter((m) => !knownNames.has((m.ministry || 'General Fellowship').toLowerCase()));
+  const ungrouped = activeMembers.filter((m) => !knownNames.has((m.ministry || 'Unassigned').toLowerCase()));
   if (ungrouped.length > 0) {
     const groupedByName = new Map<string, Member[]>();
     for (const m of ungrouped) {
-      const key = m.ministry || 'General Fellowship';
+      const key = m.ministry || 'Unassigned';
       const list = groupedByName.get(key) ?? [];
       list.push(m);
       groupedByName.set(key, list);
@@ -389,7 +389,7 @@ export function computeMemberAttendanceHistory(
         status: entry?.status ?? 'Absent',
         attendanceMethod: entry?.attendanceMethod,
         checkedInAt: entry?.checkedInAt,
-        departmentName: entry?.departmentName || member.ministry || 'General Fellowship',
+        departmentName: entry?.departmentName || member.ministry || 'Unassigned',
       };
     });
 }

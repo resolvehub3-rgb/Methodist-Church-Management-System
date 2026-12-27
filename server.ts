@@ -141,7 +141,7 @@ const memberSchema = z.object({
   occupation: z.string().max(100).optional(),
   emergencyContact: z.string().max(150).optional(),
   dateJoined: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  ministry: z.string().trim().min(1).max(80).default('General Fellowship'),
+  ministry: z.string().trim().min(1).max(80).default('Unassigned'),
   branch: z.string().trim().min(1).max(80).default('Mamprobi Circuit'),
   status: z.enum(['Active', 'Inactive', 'New', 'Transferred', 'Archived']).default('New'),
   avatarUrl: z.string().optional(),
@@ -1780,7 +1780,7 @@ export function createApiApp(): express.Express {
         return { httpStatus: 403, status: 'Rejected' as const, reason: 'Member account is archived or missing.' };
       }
 
-      const departmentName = member.ministry_name || 'General Fellowship';
+      const departmentName = member.ministry_name || 'Unassigned';
       const memberName = `${member.first_name} ${member.last_name}`.trim();
 
       // 3. Atomic RPC enforces UNIQUE(member_id, service_session_id) & UNIQUE(device_event_id)
@@ -1844,7 +1844,7 @@ export function createApiApp(): express.Express {
     const existing = store.attendanceEntries.find((e) => e.memberId === member.id && e.serviceSessionId === activeSession.id && e.status === 'Present');
     const dupEvent = store.attendanceDeviceEvents.find((ev) => ev.deviceEventId === input.deviceEventId);
     const memberName = `${member.firstName} ${member.lastName}`.trim();
-    const departmentName = member.ministry || 'General Fellowship';
+    const departmentName = member.ministry || 'Unassigned';
 
     if (existing || dupEvent) {
       const original = existing?.checkedInAt ?? dupEvent?.eventTimestamp ?? input.eventTimestamp;
@@ -2093,7 +2093,7 @@ export function createApiApp(): express.Express {
           id: `att-e-${crypto.randomUUID().slice(0, 8)}`,
           serviceSessionId: session.id,
           memberId: member.id,
-          departmentName: member.ministry || 'General Fellowship',
+          departmentName: member.ministry || 'Unassigned',
           attendanceMethod: 'Manual',
           status,
           checkedInAt: nowIso,

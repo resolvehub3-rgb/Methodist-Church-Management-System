@@ -397,7 +397,7 @@ export function parseMembersCSV(csvText: string): { valid: Partial<Member>[]; er
       lastName,
       phone,
       email: emailIdx >= 0 ? cols[emailIdx] || '' : '',
-      ministry: ministryIdx >= 0 ? cols[ministryIdx] || 'General Fellowship' : 'General Fellowship',
+      ministry: ministryIdx >= 0 ? cols[ministryIdx] || 'Unassigned' : 'Unassigned',
       branch: branchIdx >= 0 ? cols[branchIdx] || 'Mamprobi Circuit' : 'Mamprobi Circuit',
       gender: 'Other',
       status: 'New',

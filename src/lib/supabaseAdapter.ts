@@ -392,7 +392,7 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
       occupation: m.occupation || undefined,
       emergencyContact: m.emergency_contact || undefined,
       dateJoined: m.date_joined,
-      ministry: m.ministry_name || 'General Fellowship',
+      ministry: m.ministry_name || 'Unassigned',
       branch: m.branch_name || branches[0]?.name || 'Mamprobi Circuit',
       status: m.status as Member['status'],
       avatarUrl: m.avatar_url || undefined,
@@ -462,7 +462,7 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
         id: String(a.id ?? `${sessionId}-${memberId}`),
         serviceSessionId: sessionId,
         memberId,
-        departmentName: typeof a.department_name === 'string' ? a.department_name : 'General Fellowship',
+        departmentName: typeof a.department_name === 'string' ? a.department_name : 'Unassigned',
         attendanceMethod: a.attendance_method === 'Biometric' ? 'Biometric' : 'Manual',
         status: (status as AttendanceEntryStatus) || 'Present',
         deviceId: typeof a.device_id === 'string' ? a.device_id : undefined,
@@ -699,7 +699,7 @@ export const supabaseApi = {
         residential_address: String(payload.address ?? '').trim(),
         occupation: String(payload.occupation ?? '').trim(),
         emergency_contact: String(payload.emergencyContact ?? '').trim(),
-        ministry_name: String(payload.ministry ?? 'General Fellowship').trim(),
+        ministry_name: String(payload.ministry ?? 'Unassigned').trim(),
         branch_name: String(payload.branch ?? 'Mamprobi Circuit').trim(),
         status: payload.status || 'New',
         date_joined: payload.dateJoined || new Date().toISOString().slice(0, 10),
@@ -723,7 +723,7 @@ export const supabaseApi = {
       gender: r.gender || 'Other',
       phone: String(r.phone ?? '').trim(),
       email: String(r.email ?? '').trim(),
-      ministry_name: String(r.ministry ?? 'General Fellowship').trim(),
+      ministry_name: String(r.ministry ?? 'Unassigned').trim(),
       branch_name: String(r.branch ?? 'Mamprobi Circuit').trim(),
       status: r.status || 'New',
       date_joined: r.dateJoined || new Date().toISOString().slice(0, 10),
@@ -1433,7 +1433,7 @@ export const supabaseApi = {
         service_id: null,
         service_session_id: sessionId,
         member_id: memberId,
-        department_name: member.ministry_name || 'General Fellowship',
+        department_name: member.ministry_name || 'Unassigned',
         attendance_method: 'Manual',
         status,
         checked_in_at: checkedInAt,
@@ -1471,6 +1471,9 @@ export function subscribeToSupabaseRealtime(onUpdate: () => void): () => void {
   const channel = supabase
     .channel('nazareth-realtime')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ministries' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ministry_members' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'volunteers' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'prayer_requests' }, onUpdate)

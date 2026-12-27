@@ -202,7 +202,7 @@ export function CheckInKioskModal({
                 <div>
                   <span className="text-[#777381] block">Department</span>
                   <span className="font-bold text-[#292333] mt-0.5 block">
-                    {displayedEvent.departmentName || 'General Fellowship'}
+                    {displayedEvent.departmentName || 'Unassigned'}
                   </span>
                 </div>
                 <div>

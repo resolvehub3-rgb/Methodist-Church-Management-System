@@ -917,6 +917,9 @@ DECLARE
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'members',
+    'ministries',
+    'ministry_members',
+    'volunteers',
     'events',
     'donations',
     'prayer_requests',

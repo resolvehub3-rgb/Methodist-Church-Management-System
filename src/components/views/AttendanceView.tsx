@@ -21,6 +21,7 @@ import type {
   GraceHubStore,
   ServiceAttendanceRecord,
 } from '../../types/gracehub';
+import { getMinistryOptions, isRemovedDefaultMinistry, mergeWithDefaultMinistries } from '../../data/ministries';
 import { computeAttendanceSummary, exportToCSV } from '../../utils/analytics';
 import {
   computeBiometricMetrics,
@@ -117,9 +118,14 @@ export function AttendanceView({
     [store.members, store.biometricEnrollments, viewingEntries, viewingSession],
   );
 
+  const mergedMinistries = useMemo(
+    () => mergeWithDefaultMinistries(store.ministries),
+    [store.ministries],
+  );
+
   const departmentRows = useMemo(
-    () => computeDepartmentAttendance(store.ministries, store.members, viewingEntries),
-    [store.ministries, store.members, viewingEntries],
+    () => computeDepartmentAttendance(mergedMinistries, store.members, viewingEntries),
+    [mergedMinistries, store.members, viewingEntries],
   );
 
   const onlineDevicesCount = store.biometricDevices.filter((d) => isDeviceOnline(d)).length;
@@ -342,9 +348,12 @@ export function AttendanceView({
   };
 
   const uniqueDepartments = useMemo(() => {
-    const names = new Set<string>(['General Fellowship']);
-    store.ministries.forEach((m) => names.add(m.name));
-    viewingEntries.forEach((e) => names.add(e.departmentName));
+    const names = new Set<string>(getMinistryOptions(store.ministries));
+    viewingEntries.forEach((e) => {
+      if (e.departmentName && !isRemovedDefaultMinistry(e.departmentName)) {
+        names.add(e.departmentName);
+      }
+    });
     return [...names].sort();
   }, [store.ministries, viewingEntries]);
 
