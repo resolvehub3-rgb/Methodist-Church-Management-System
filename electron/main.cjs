@@ -117,72 +117,6 @@ async function checkServerReachable() {
   }
 }
 
-function buildAppMenu() {
-  const template = [
-    {
-      label: 'File',
-      submenu: [
-        {
-          label: 'Reload',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => {
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              loadPrimaryApp(mainWindow).catch(() => undefined);
-            }
-          },
-        },
-        { type: 'separator' },
-        { role: 'quit', label: 'Exit' },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-      ],
-    },
-    {
-      label: 'Window',
-      submenu: [{ role: 'minimize' }, { role: 'close' }],
-    },
-    {
-      label: 'Help',
-      submenu: [
-        {
-          label: 'Open Download Page',
-          click: () => {
-            const downloadUrl = new URL('/download', getAllowedOrigin()).toString();
-            shell.openExternal(downloadUrl);
-          },
-        },
-        {
-          label: 'Open Web App in Browser',
-          click: () => {
-            shell.openExternal(getAllowedOrigin());
-          },
-        },
-      ],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
 function registerIpcHandlers() {
   ipcMain.handle('nazareth:get-app-info', (event) => {
     if (!isTrustedSender(event)) throw new Error('Unauthorized IPC sender.');
@@ -253,6 +187,7 @@ function createMainWindow() {
     minWidth: 960,
     minHeight: 640,
     show: false,
+    autoHideMenuBar: true,
     backgroundColor: '#F7F5FA',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
@@ -265,6 +200,9 @@ function createMainWindow() {
       devTools: !app.isPackaged,
     },
   });
+
+  mainWindow.setMenu(null);
+  mainWindow.removeMenu();
 
   if (saved.isMaximized) {
     mainWindow.maximize();
@@ -342,9 +280,14 @@ if (!hasSingleInstanceLock) {
     app.setAppUserModelId(APP_ID);
   }
 
+  app.on('browser-window-created', (_event, win) => {
+    win.setMenu(null);
+    win.removeMenu();
+  });
+
   app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
     biometricBridge = createBiometricBridge(app.getPath('userData'));
-    buildAppMenu();
     registerIpcHandlers();
     createMainWindow();
 
