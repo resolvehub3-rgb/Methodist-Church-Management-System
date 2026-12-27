@@ -154,33 +154,6 @@ export function Sidebar({
             );
           })}
         </nav>
-
-        {/* Inspirational Verse Card */}
-        {!isCompact && (
-          <div className="mt-6">
-            <div className="px-3 mb-2 text-[10.5px] font-semibold tracking-[0.14em] text-[#AE9BC7]">
-              GENERAL
-            </div>
-            <div className="rounded-xl bg-[#431D73] border border-[#6E45A0]/55 px-4 py-5 text-center">
-              <div className="flex justify-center mb-2.5">
-                <svg viewBox="0 0 28 32" className="w-6 h-7" fill="none" aria-hidden="true">
-                  <path
-                    d="M14 2v28M6 10h16"
-                    stroke="#F4D77B"
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </div>
-              <p className="font-serif italic text-[14.5px] leading-snug text-[#F5EFFC]">
-                “Your word is a lamp for my feet, a light on my path.”
-              </p>
-              <div className="mt-3 text-[10.5px] font-semibold tracking-[0.12em] text-[#E8BD43]">
-                — PSALM 119:105
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Bottom Profile Strip */}
