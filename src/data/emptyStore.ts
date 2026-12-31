@@ -21,7 +21,7 @@ export function createEmptyStore(): GraceHubStore {
       emailAlerts: true,
       smsAlerts: false,
       autoReceiptGeneration: true,
-      requireDonationVerification: true,
+      requireDonationVerification: false,
       backupFrequency: 'daily',
       branches: [],
     },

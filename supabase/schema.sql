@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS church_settings (
   email_alerts BOOLEAN NOT NULL DEFAULT true,
   sms_alerts BOOLEAN NOT NULL DEFAULT false,
   auto_receipt_generation BOOLEAN NOT NULL DEFAULT true,
-  require_donation_verification BOOLEAN NOT NULL DEFAULT true,
+  require_donation_verification BOOLEAN NOT NULL DEFAULT false,
   backup_frequency TEXT NOT NULL DEFAULT 'daily',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE(church_id)
@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS donations (
   currency TEXT NOT NULL DEFAULT 'GHS',
   reference_no TEXT NOT NULL UNIQUE,
   transaction_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  verification_status TEXT NOT NULL DEFAULT 'Pending' CHECK (verification_status IN ('Pending', 'Verified', 'Rejected')),
+  verification_status TEXT NOT NULL DEFAULT 'Verified' CHECK (verification_status IN ('Pending', 'Verified', 'Rejected')),
   verified_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
   verified_at TIMESTAMPTZ,
   notes TEXT,

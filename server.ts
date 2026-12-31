@@ -502,7 +502,7 @@ export function createApiApp(): express.Express {
         email_alerts: true,
         sms_alerts: false,
         auto_receipt_generation: true,
-        require_donation_verification: true,
+        require_donation_verification: false,
         backup_frequency: 'daily',
       });
       if (settingsErr) throw new Error(settingsErr.message);
@@ -598,7 +598,7 @@ export function createApiApp(): express.Express {
         email_alerts: true,
         sms_alerts: false,
         auto_receipt_generation: true,
-        require_donation_verification: true,
+        require_donation_verification: false,
         backup_frequency: 'daily',
       });
       if (settingsErr) throw new Error(settingsErr.message);
@@ -802,7 +802,6 @@ export function createApiApp(): express.Express {
       return;
     }
     const now = new Date().toISOString();
-    const shouldVerify = Boolean(parsed.data.autoVerify) && !store.churchSettings.requireDonationVerification;
     const donation: Donation = {
       id: `don-${crypto.randomUUID().slice(0, 8)}`,
       memberId: parsed.data.memberId,
@@ -815,20 +814,20 @@ export function createApiApp(): express.Express {
       date: parsed.data.date,
       notes: parsed.data.notes,
       createdAt: now,
-      verificationStatus: shouldVerify ? 'Verified' : 'Pending',
-      verifiedBy: shouldVerify ? (store.currentUser.fullName || 'Administrator') : undefined,
-      verifiedAt: shouldVerify ? now : undefined,
+      verificationStatus: 'Verified',
+      verifiedBy: store.currentUser.fullName || 'Administrator',
+      verifiedAt: now,
     };
     store.donations = [donation, ...store.donations];
     addAudit(
       'RECORDED_DONATION',
       'donation',
-      `Recorded ${donation.verificationStatus} ${donation.category} of GH₵ ${donation.amount.toLocaleString()} from ${donation.donorName} (${donation.referenceNo})`,
+      `Recorded and auto-verified ${donation.category} of GH₵ ${donation.amount.toLocaleString()} from ${donation.donorName} (${donation.referenceNo})`,
       donation.id,
     );
     addNotification(
-      donation.verificationStatus === 'Verified' ? 'Donation verified' : 'Pending donation awaiting verification',
-      `${donation.donorName} submitted GH₵ ${donation.amount.toLocaleString()} via ${donation.paymentMethod} (${donation.category}).`,
+      'Donation recorded & verified',
+      `${donation.donorName} gave GH₵ ${donation.amount.toLocaleString()} via ${donation.paymentMethod} (${donation.category}).`,
       'donation',
     );
     persistAndBroadcast('donation_created', donation);
