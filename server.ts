@@ -13,6 +13,7 @@ import type {
   GraceHubStore,
   NotificationItem,
 } from './src/types/gracehub.ts';
+import { createFinanceRouter } from './server/financeRoutes.ts';
 
 dotenv.config();
 
@@ -2122,6 +2123,20 @@ export function createApiApp(): express.Express {
     persistAndBroadcast('attendance_entry_updated');
     res.json({ store });
   });
+
+  // --- Nazareth Finance Portal API ---
+  app.use(
+    '/api/finance',
+    createFinanceRouter({
+      dataDir: DATA_DIR,
+      getCurrentUser: () => ({
+        id: store.currentUser.id || 'local-admin',
+        fullName: store.currentUser.fullName || 'Administrator',
+        roleCode: store.currentUser.roleCode || 'church_admin',
+        email: store.currentUser.email || '',
+      }),
+    }),
+  );
 
   // --- Export Backup JSON ---
   app.get('/api/backup', (_req, res) => {

@@ -19,6 +19,7 @@ import { ReportsView } from './components/views/ReportsView';
 import { SermonsView } from './components/views/SermonsView';
 import { SettingsView } from './components/views/SettingsView';
 import { VolunteersView } from './components/views/VolunteersView';
+import { FinancePortal } from './components/finance/FinancePortal';
 import { api, subscribeToRealtime, type BiometricKioskEventPayload } from './lib/api';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { clearSupabaseCache, NeedsChurchSetupError } from './lib/supabaseAdapter';
@@ -42,6 +43,9 @@ export default function App() {
   const [loaderLabel, setLoaderLabel] = useState('Loading Nazareth...');
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [financeOpen, setFinanceOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/finance'),
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -185,6 +189,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [activeSection]);
 
+  useEffect(() => {
+    const onPopState = () => {
+      setFinanceOpen(window.location.pathname.startsWith('/finance'));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   // Global Cmd/Ctrl + K shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -303,6 +315,39 @@ export default function App() {
     setActiveSection('members');
   };
 
+  const openFinancePortal = () => {
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/finance')) {
+      window.history.pushState({}, '', '/finance');
+    }
+    setFinanceOpen(true);
+  };
+
+  const closeFinancePortal = () => {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/finance')) {
+      window.history.pushState({}, '', '/');
+    }
+    setFinanceOpen(false);
+  };
+
+  if (financeOpen) {
+    return (
+      <>
+        <FinancePortal
+          currentUser={store.currentUser}
+          members={store.members}
+          pledges={store.pledges}
+          departments={getMinistryOptions(store.ministries)}
+          onBackToNazareth={closeFinancePortal}
+          onNotify={notify}
+        />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F7F5FA] text-[#292333]">
       <Sidebar
@@ -316,6 +361,7 @@ export default function App() {
         prayerRequestsCount={kpis.activePrayerRequestsCount}
         currentUser={store.currentUser}
         onSignOut={handleSignOut}
+        onOpenFinancePortal={openFinancePortal}
       />
 
       <div className={`min-h-screen flex flex-col transition-[padding-left] duration-200 ${sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-[244px]'}`}>

@@ -11,6 +11,7 @@ import {
   UserCheck,
   Users,
   UsersRound,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { AdminUser, NavSection } from '../../types/gracehub';
@@ -27,6 +28,7 @@ interface SidebarProps {
   prayerRequestsCount: number;
   currentUser: AdminUser;
   onSignOut: () => void;
+  onOpenFinancePortal?: () => void;
 }
 
 interface NavItemConfig {
@@ -83,6 +85,7 @@ export function Sidebar({
   prayerRequestsCount,
   currentUser,
   onSignOut,
+  onOpenFinancePortal,
 }: SidebarProps) {
   const getBadge = (key?: NavItemConfig['badgeKey']) => {
     if (key === 'members') return membersCount.toLocaleString();
@@ -154,6 +157,28 @@ export function Sidebar({
             );
           })}
         </nav>
+
+        {onOpenFinancePortal && (
+          <div className="mt-4 pt-3 border-t border-white/10">
+            {!isCompact && (
+              <div className="px-3 mb-2 text-[10.5px] font-semibold tracking-[0.14em] text-[#9EDB9B]">
+                WORKSPACE
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenFinancePortal();
+                onCloseMobile();
+              }}
+              title={isCompact ? 'Finance Portal' : undefined}
+              className={`w-full flex items-center ${isCompact ? 'justify-center px-2' : 'gap-3 px-3'} py-2.5 rounded-xl text-[13.5px] font-semibold bg-[#024D18] hover:bg-[#056120] border border-[#12C80D]/40 text-white transition-colors whitespace-nowrap cursor-pointer`}
+            >
+              <Wallet className="w-[18px] h-[18px] text-[#12C80D] shrink-0" />
+              {!isCompact && <span className="truncate">Finance Portal</span>}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Bottom Profile Strip */}
