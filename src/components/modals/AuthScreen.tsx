@@ -418,17 +418,6 @@ export function AuthScreen({
               )}
             </div>
           )}
-          {!window.nazarethDesktop?.isDesktop && (
-            <div className="mt-5 pt-4 border-t border-[#E8E4ED] text-center">
-              <a
-                href="/download"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4D2380] hover:text-[#D9A91F] transition-colors"
-              >
-                <span>Download Windows Desktop App</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          )}
         </div>
       </div>
     </div>
