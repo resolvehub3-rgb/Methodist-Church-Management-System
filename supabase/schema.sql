@@ -405,6 +405,21 @@ CREATE POLICY "Staff read own or church profiles"
 CREATE POLICY "Allow only initial profile creation"
   ON profiles FOR INSERT TO authenticated
   WITH CHECK (id = auth.uid() AND NOT EXISTS (SELECT 1 FROM public.profiles));
+CREATE OR REPLACE FUNCTION is_church_admin()
+RETURNS BOOLEAN
+LANGUAGE SQL
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles p
+    WHERE p.id = auth.uid()
+      AND p.is_active = true
+      AND p.role_code IN ('super_admin', 'church_admin')
+  );
+$$;
+
+DROP POLICY IF EXISTS "Admins update church staff profiles" ON profiles;
 CREATE POLICY "Users update own profile without role change"
   ON profiles FOR UPDATE TO authenticated
   USING (id = auth.uid())
@@ -413,6 +428,10 @@ CREATE POLICY "Users update own profile without role change"
     AND role_code = (SELECT p.role_code FROM public.profiles p WHERE p.id = auth.uid())
     AND church_id IS NOT DISTINCT FROM (SELECT p.church_id FROM public.profiles p WHERE p.id = auth.uid())
   );
+CREATE POLICY "Admins update church staff profiles"
+  ON profiles FOR UPDATE TO authenticated
+  USING (church_id = current_user_church_id() AND is_church_admin())
+  WITH CHECK (church_id = current_user_church_id() AND is_church_admin());
 
 DROP POLICY IF EXISTS "Authenticated users create church" ON churches;
 DROP POLICY IF EXISTS "Allow only initial church creation" ON churches;
@@ -1704,6 +1723,7 @@ DECLARE
   tbl TEXT;
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
+    'profiles',
     'finance_settings',
     'finance_role_assignments',
     'finance_accounts',

@@ -19,6 +19,11 @@ export type UserRoleCode =
   | 'church_admin'
   | 'pastor'
   | 'finance_officer'
+  | 'finance_manager'
+  | 'accountant'
+  | 'cashier'
+  | 'treasurer'
+  | 'auditor'
   | 'ministry_leader'
   | 'attendance_officer'
   | 'volunteer_coordinator';
@@ -411,6 +416,11 @@ export const ROLE_LABELS: Record<UserRoleCode, string> = {
   church_admin: 'Church Admin',
   pastor: 'Pastor',
   finance_officer: 'Finance Officer',
+  finance_manager: 'Finance Manager',
+  accountant: 'Accountant',
+  cashier: 'Cashier',
+  treasurer: 'Treasurer',
+  auditor: 'Auditor',
   ministry_leader: 'Ministry Leader',
   attendance_officer: 'Attendance Officer',
   volunteer_coordinator: 'Volunteer Coordinator',
@@ -421,6 +431,11 @@ export const ROLE_PERMISSIONS: Record<UserRoleCode, string[]> = {
   church_admin: ['members', 'ministries', 'events', 'donations', 'sermons', 'attendance', 'prayer', 'reports', 'volunteers', 'settings'],
   pastor: ['members', 'ministries', 'events', 'sermons', 'attendance', 'prayer_confidential', 'reports'],
   finance_officer: ['donations', 'donations_verify', 'expenses', 'pledges', 'reports'],
+  finance_manager: ['finance', 'donations', 'expenses', 'budgets', 'approvals', 'reports'],
+  accountant: ['finance', 'ledger', 'journals', 'reconciliation', 'reports'],
+  cashier: ['finance', 'income', 'receipts'],
+  treasurer: ['finance', 'banking', 'approvals', 'payments', 'reports'],
+  auditor: ['finance_read', 'ledger_read', 'audit_read', 'reports'],
   ministry_leader: ['members_read', 'ministries', 'events', 'volunteers'],
   attendance_officer: ['members_read', 'attendance', 'reports'],
   volunteer_coordinator: ['volunteers', 'events', 'ministries'],

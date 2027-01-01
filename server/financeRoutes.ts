@@ -778,28 +778,68 @@ export function createFinanceRouter(options: MountFinanceRoutesOptions): express
     const caller = await requireFinanceCaller(req, res, 'finance:staff_manage');
     if (!caller) return;
     const { action, id, fullName, email, phone, financeRole, customPermissions } = req.body ?? {};
+    const validRoles = ['finance_manager', 'accountant', 'cashier', 'treasurer', 'auditor'];
+    const safeRole: FinanceRoleCode = validRoles.includes(financeRole) ? financeRole : 'cashier';
     const nowIso = new Date().toISOString();
     if (action === 'invite') {
-      localState.staffAssignments.unshift({
-        id: `fst-${crypto.randomUUID().slice(0, 8)}`,
-        fullName: String(fullName || ''),
-        email: String(email || '').toLowerCase(),
-        phone,
-        financeRole: financeRole || 'cashier',
-        customPermissions: Array.isArray(customPermissions) ? customPermissions : [],
-        status: 'Invited',
-        invitedBy: caller.fullName,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      const trimmedName = String(fullName || '').trim();
+      if (!trimmedName || !normalizedEmail || !normalizedEmail.includes('@')) {
+        res.status(400).json({ error: 'Valid full name and email address are required.' });
+        return;
+      }
+      const existing = localState.staffAssignments.find((s) => s.email.toLowerCase() === normalizedEmail);
+      if (existing) {
+        localState.staffAssignments = localState.staffAssignments.map((s) =>
+          s.id === existing.id
+            ? {
+                ...s,
+                fullName: trimmedName,
+                phone: phone || s.phone,
+                financeRole: safeRole,
+                customPermissions: Array.isArray(customPermissions) ? customPermissions : s.customPermissions,
+                status: s.status === 'Revoked' ? 'Active' : s.status,
+                updatedAt: nowIso,
+              }
+            : s,
+        );
+      } else {
+        localState.staffAssignments.unshift({
+          id: `fst-${crypto.randomUUID().slice(0, 8)}`,
+          fullName: trimmedName,
+          email: normalizedEmail,
+          phone: phone ? String(phone).trim() : undefined,
+          financeRole: safeRole,
+          customPermissions: Array.isArray(customPermissions) ? customPermissions : [],
+          status: 'Active',
+          invitedBy: caller.fullName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
     } else if (id) {
+      const target = localState.staffAssignments.find((s) => s.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Staff assignment not found.' });
+        return;
+      }
       localState.staffAssignments = localState.staffAssignments.map((s) => {
         if (s.id !== id) return s;
         if (action === 'suspend') return { ...s, status: 'Suspended', updatedAt: nowIso };
-        if (action === 'reactivate') return { ...s, status: 'Active', updatedAt: nowIso };
+        if (action === 'reactivate' || action === 'activate') return { ...s, status: 'Active', updatedAt: nowIso };
         if (action === 'revoke') return { ...s, status: 'Revoked', updatedAt: nowIso };
-        return { ...s, financeRole: financeRole || s.financeRole, customPermissions: customPermissions ?? s.customPermissions, updatedAt: nowIso };
+        return {
+          ...s,
+          fullName: fullName ? String(fullName).trim() : s.fullName,
+          phone: phone !== undefined ? (String(phone).trim() || undefined) : s.phone,
+          financeRole: validRoles.includes(financeRole) ? financeRole : s.financeRole,
+          customPermissions: Array.isArray(customPermissions) ? customPermissions : s.customPermissions,
+          updatedAt: nowIso,
+        };
       });
+    } else {
+      res.status(400).json({ error: 'Invalid staff management action.' });
+      return;
     }
     addLocalAudit(`FINANCE_STAFF_${String(action).toUpperCase()}`, 'finance_role_assignment', id || email, `Finance staff action: ${action}`);
     saveLocalFinance();

@@ -1151,39 +1151,425 @@ export function createApiApp(): express.Express {
     res.json({ store });
   });
 
-  // --- Invite/Add Admin User ---
-  app.post('/api/users', (req, res) => {
+  // --- Invite / Add Staff & Assign Role (Real-Time) ---
+  const STAFF_ROLE_CODES = [
+    'super_admin',
+    'church_admin',
+    'pastor',
+    'finance_officer',
+    'finance_manager',
+    'accountant',
+    'cashier',
+    'treasurer',
+    'auditor',
+    'ministry_leader',
+    'attendance_officer',
+    'volunteer_coordinator',
+  ] as const;
+
+  const FINANCE_ONLY_ROLE_SET = new Set<string>([
+    'finance_manager',
+    'accountant',
+    'cashier',
+    'treasurer',
+    'auditor',
+  ]);
+
+  const STAFF_ROLE_LABEL_MAP: Record<string, string> = {
+    super_admin: 'Super Administrator',
+    church_admin: 'Church Admin',
+    pastor: 'Pastor',
+    finance_officer: 'Finance Officer',
+    finance_manager: 'Finance Manager',
+    accountant: 'Accountant',
+    cashier: 'Cashier',
+    treasurer: 'Treasurer',
+    auditor: 'Auditor',
+    ministry_leader: 'Ministry Leader',
+    attendance_officer: 'Attendance Officer',
+    volunteer_coordinator: 'Volunteer Coordinator',
+  };
+
+  async function requireAdminCaller(req: Request, res: Response) {
+    const adminSb = getSupabaseAdminClient();
+    if (!adminSb) return { adminSb: null, caller: null };
+
+    const authHeader = req.headers.authorization ?? '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required to manage staff accounts.' });
+      return null;
+    }
+    const { data: userData, error: userErr } = await adminSb.auth.getUser(token);
+    if (userErr || !userData.user) {
+      res.status(401).json({ error: 'Invalid or expired session token.' });
+      return null;
+    }
+    const { data: prof, error: profErr } = await adminSb
+      .from('profiles')
+      .select('id, church_id, full_name, email, role_code, is_active')
+      .eq('id', userData.user.id)
+      .maybeSingle();
+
+    if (profErr || !prof || !prof.church_id || !prof.is_active) {
+      res.status(403).json({ error: 'Active church administrator profile required.' });
+      return null;
+    }
+    if (!['super_admin', 'church_admin'].includes(prof.role_code)) {
+      res.status(403).json({ error: 'Only Super Administrators and Church Admins can manage staff and roles.' });
+      return null;
+    }
+    return { adminSb, caller: prof };
+  }
+
+  app.post('/api/users', async (req, res) => {
     const userSchema = z.object({
-      fullName: z.string().trim().min(2).max(80),
-      email: z.string().trim().email(),
-      phone: z.string().trim().min(7).max(40),
-      roleCode: z.enum([
-        'super_admin',
-        'church_admin',
-        'pastor',
-        'finance_officer',
-        'ministry_leader',
-        'attendance_officer',
-        'volunteer_coordinator',
-      ]),
-      roleLabel: z.string().trim().min(2).max(60),
+      fullName: z.string().trim().min(2, 'Full name is required').max(80),
+      email: z.string().trim().email('Valid email address is required'),
+      phone: z.string().trim().max(40).optional().default(''),
+      roleCode: z.enum(STAFF_ROLE_CODES),
+      roleLabel: z.string().trim().min(2).max(60).optional(),
       branch: z.string().trim().min(1).max(80).default('Mamprobi Circuit'),
+      password: z.string().optional(),
     });
     const parsed = userSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid user payload' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid staff details.' });
       return;
     }
-    const newUser = {
-      ...parsed.data,
-      id: `usr-${crypto.randomUUID().slice(0, 8)}`,
-      isActive: true,
-      lastActive: new Date().toISOString(),
-    };
-    store.users = [...store.users, newUser];
-    addAudit('INVITED_USER', 'user', `Added ${newUser.fullName} as ${newUser.roleLabel}`, newUser.id);
-    persistAndBroadcast('user_created', newUser);
-    res.status(201).json({ user: newUser, store });
+
+    const email = parsed.data.email.toLowerCase();
+    const roleLabel = parsed.data.roleLabel || STAFF_ROLE_LABEL_MAP[parsed.data.roleCode] || parsed.data.roleCode;
+    const rawPassword = (parsed.data.password ?? '').trim();
+    if (rawPassword && rawPassword.length < 8) {
+      res.status(400).json({ error: 'Temporary password must be at least 8 characters long.' });
+      return;
+    }
+
+    const authCheck = await requireAdminCaller(req, res);
+    if (!authCheck) return;
+    const { adminSb, caller } = authCheck;
+
+    // Local unconfigured mode (no Supabase service role key)
+    if (!adminSb || !caller) {
+      const existingLocal = store.users.find((u) => u.email.toLowerCase() === email);
+      const nowIso = new Date().toISOString();
+      const targetUser = existingLocal
+        ? {
+            ...existingLocal,
+            fullName: parsed.data.fullName,
+            phone: parsed.data.phone || existingLocal.phone,
+            roleCode: parsed.data.roleCode,
+            roleLabel,
+            branch: parsed.data.branch,
+            isActive: true,
+            lastActive: nowIso,
+          }
+        : {
+            id: `usr-${crypto.randomUUID().slice(0, 8)}`,
+            fullName: parsed.data.fullName,
+            email,
+            phone: parsed.data.phone || '',
+            roleCode: parsed.data.roleCode,
+            roleLabel,
+            branch: parsed.data.branch,
+            isActive: true,
+            lastActive: nowIso,
+          };
+      store.users = existingLocal
+        ? store.users.map((u) => (u.id === existingLocal.id ? targetUser : u))
+        : [...store.users, targetUser];
+      addAudit(
+        existingLocal ? 'UPDATED_USER_ROLE' : 'INVITED_USER',
+        'user',
+        `${existingLocal ? 'Updated' : 'Added'} ${targetUser.fullName} as ${targetUser.roleLabel}`,
+        targetUser.id,
+      );
+      persistAndBroadcast('user_created', targetUser);
+      res.status(existingLocal ? 200 : 201).json({ user: targetUser, store, invitedByEmail: false });
+      return;
+    }
+
+    try {
+      // 1) Look up if profile already exists in this church or another auth account
+      const { data: existingProfile } = await adminSb
+        .from('profiles')
+        .select('id, church_id, email, full_name')
+        .ilike('email', email)
+        .maybeSingle();
+
+      if (existingProfile && existingProfile.church_id && existingProfile.church_id !== caller.church_id) {
+        res.status(409).json({ error: 'This email is already registered under another church workspace.' });
+        return;
+      }
+
+      let targetUserId = existingProfile?.id ?? '';
+      let invitedByEmail = false;
+
+      if (!targetUserId) {
+        if (rawPassword) {
+          const { data: createdAuth, error: createErr } = await adminSb.auth.admin.createUser({
+            email,
+            password: rawPassword,
+            email_confirm: true,
+            user_metadata: { full_name: parsed.data.fullName },
+          });
+          if (createErr) {
+            // If user already exists in auth.users without a profile row, locate them by listing
+            const msg = createErr.message.toLowerCase();
+            if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+              const { data: listed } = await adminSb.auth.admin.listUsers({ page: 1, perPage: 200 });
+              const found = listed?.users?.find((u) => (u.email ?? '').toLowerCase() === email);
+              if (!found) {
+                res.status(409).json({ error: 'An account with this email already exists in authentication. Check Supabase Auth users.' });
+                return;
+              }
+              targetUserId = found.id;
+            } else {
+              res.status(400).json({ error: createErr.message });
+              return;
+            }
+          } else if (createdAuth.user) {
+            targetUserId = createdAuth.user.id;
+          }
+        } else {
+          const { data: invitedAuth, error: invErr } = await adminSb.auth.admin.inviteUserByEmail(email, {
+            data: { full_name: parsed.data.fullName },
+          });
+          if (invErr) {
+            const msg = invErr.message.toLowerCase();
+            if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+              const { data: listed } = await adminSb.auth.admin.listUsers({ page: 1, perPage: 200 });
+              const found = listed?.users?.find((u) => (u.email ?? '').toLowerCase() === email);
+              if (!found) {
+                res.status(409).json({ error: 'Account already exists. Provide a new email or manage their existing role.' });
+                return;
+              }
+              targetUserId = found.id;
+            } else {
+              res.status(400).json({ error: invErr.message });
+              return;
+            }
+          } else if (invitedAuth.user) {
+            targetUserId = invitedAuth.user.id;
+            invitedByEmail = true;
+          }
+        }
+      }
+
+      if (!targetUserId) {
+        res.status(500).json({ error: 'Could not resolve user ID for the new staff member.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error: upsertProfErr } = await adminSb.from('profiles').upsert(
+        {
+          id: targetUserId,
+          church_id: caller.church_id,
+          full_name: parsed.data.fullName,
+          email,
+          phone: parsed.data.phone || null,
+          role_code: parsed.data.roleCode,
+          is_active: true,
+          updated_at: nowIso,
+        },
+        { onConflict: 'id' },
+      );
+      if (upsertProfErr) {
+        throw new Error(upsertProfErr.message);
+      }
+
+      // Sync Finance Portal role assignment automatically when assigning a finance role
+      if (FINANCE_ONLY_ROLE_SET.has(parsed.data.roleCode)) {
+        await adminSb.from('finance_role_assignments').upsert(
+          {
+            church_id: caller.church_id,
+            user_id: targetUserId,
+            full_name: parsed.data.fullName,
+            email,
+            phone: parsed.data.phone || null,
+            finance_role: parsed.data.roleCode,
+            status: 'Active',
+            invited_by: caller.id,
+            updated_at: nowIso,
+          },
+          { onConflict: 'church_id,email' },
+        );
+      }
+
+      await adminSb.from('audit_logs').insert({
+        church_id: caller.church_id,
+        actor_id: caller.id,
+        actor_name: caller.full_name || caller.email || 'Administrator',
+        actor_role: STAFF_ROLE_LABEL_MAP[caller.role_code] || caller.role_code,
+        action: existingProfile ? 'UPDATED_USER_ROLE' : 'INVITED_USER',
+        entity_type: 'profile',
+        entity_id: targetUserId,
+        details: { message: `${existingProfile ? 'Updated' : 'Added'} ${parsed.data.fullName} (${email}) as ${roleLabel}` },
+      });
+
+      const userOut = {
+        id: targetUserId,
+        fullName: parsed.data.fullName,
+        email,
+        phone: parsed.data.phone || '',
+        roleCode: parsed.data.roleCode,
+        roleLabel,
+        branch: parsed.data.branch,
+        isActive: true,
+        lastActive: nowIso,
+      };
+      broadcastSseEvent('user_created', userOut);
+      res.status(existingProfile ? 200 : 201).json({ user: userOut, invitedByEmail });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to add staff member.' });
+    }
+  });
+
+  app.patch('/api/users/:id', async (req, res) => {
+    const updateSchema = z.object({
+      roleCode: z.enum(STAFF_ROLE_CODES).optional(),
+      isActive: z.boolean().optional(),
+      fullName: z.string().trim().min(2).max(80).optional(),
+      phone: z.string().trim().max(40).optional(),
+    });
+    const parsed = updateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid role update payload.' });
+      return;
+    }
+
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ error: 'User ID is required.' });
+      return;
+    }
+
+    const authCheck = await requireAdminCaller(req, res);
+    if (!authCheck) return;
+    const { adminSb, caller } = authCheck;
+
+    // Local unconfigured mode
+    if (!adminSb || !caller) {
+      const target = store.users.find((u) => u.id === targetId);
+      if (!target) {
+        res.status(404).json({ error: 'Staff member not found.' });
+        return;
+      }
+      const nextRole = parsed.data.roleCode ?? target.roleCode;
+      const updated = {
+        ...target,
+        fullName: parsed.data.fullName ?? target.fullName,
+        phone: parsed.data.phone ?? target.phone,
+        roleCode: nextRole,
+        roleLabel: STAFF_ROLE_LABEL_MAP[nextRole] || nextRole,
+        isActive: parsed.data.isActive ?? target.isActive,
+        lastActive: new Date().toISOString(),
+      };
+      store.users = store.users.map((u) => (u.id === targetId ? updated : u));
+      addAudit('UPDATED_USER_ROLE', 'user', `Updated ${updated.fullName} (${updated.roleLabel}, ${updated.isActive ? 'Active' : 'Suspended'})`, targetId);
+      persistAndBroadcast('user_updated', updated);
+      res.json({ user: updated, store });
+      return;
+    }
+
+    if (targetId === caller.id) {
+      if (parsed.data.isActive === false) {
+        res.status(400).json({ error: 'You cannot suspend your own administrator account.' });
+        return;
+      }
+      if (parsed.data.roleCode && !['super_admin', 'church_admin'].includes(parsed.data.roleCode)) {
+        res.status(400).json({ error: 'You cannot remove your own administrator role.' });
+        return;
+      }
+    }
+
+    try {
+      const { data: targetProf, error: findErr } = await adminSb
+        .from('profiles')
+        .select('id, church_id, full_name, email, phone, role_code, is_active')
+        .eq('id', targetId)
+        .eq('church_id', caller.church_id)
+        .maybeSingle();
+
+      if (findErr || !targetProf) {
+        res.status(404).json({ error: 'Staff member not found in this church workspace.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextRole = parsed.data.roleCode ?? targetProf.role_code;
+      const nextActive = parsed.data.isActive ?? targetProf.is_active;
+      const nextName = parsed.data.fullName ?? targetProf.full_name;
+      const nextPhone = parsed.data.phone !== undefined ? (parsed.data.phone || null) : targetProf.phone;
+
+      const { error: updErr } = await adminSb
+        .from('profiles')
+        .update({
+          full_name: nextName,
+          phone: nextPhone,
+          role_code: nextRole,
+          is_active: nextActive,
+          updated_at: nowIso,
+        })
+        .eq('id', targetId)
+        .eq('church_id', caller.church_id);
+
+      if (updErr) throw new Error(updErr.message);
+
+      if (FINANCE_ONLY_ROLE_SET.has(nextRole)) {
+        await adminSb.from('finance_role_assignments').upsert(
+          {
+            church_id: caller.church_id,
+            user_id: targetId,
+            full_name: nextName,
+            email: (targetProf.email || '').toLowerCase(),
+            phone: nextPhone,
+            finance_role: nextRole,
+            status: nextActive ? 'Active' : 'Suspended',
+            invited_by: caller.id,
+            updated_at: nowIso,
+          },
+          { onConflict: 'church_id,email' },
+        );
+      } else if (parsed.data.isActive !== undefined) {
+        await adminSb
+          .from('finance_role_assignments')
+          .update({ status: nextActive ? 'Active' : 'Suspended', updated_at: nowIso })
+          .eq('church_id', caller.church_id)
+          .or(`user_id.eq.${targetId},email.ilike.${targetProf.email}`);
+      }
+
+      await adminSb.from('audit_logs').insert({
+        church_id: caller.church_id,
+        actor_id: caller.id,
+        actor_name: caller.full_name || caller.email || 'Administrator',
+        actor_role: STAFF_ROLE_LABEL_MAP[caller.role_code] || caller.role_code,
+        action: 'UPDATED_USER_ROLE',
+        entity_type: 'profile',
+        entity_id: targetId,
+        details: {
+          message: `Updated ${nextName} to ${STAFF_ROLE_LABEL_MAP[nextRole] || nextRole} (${nextActive ? 'Active' : 'Suspended'})`,
+        },
+      });
+
+      const userOut = {
+        id: targetId,
+        fullName: nextName,
+        email: targetProf.email,
+        phone: nextPhone || '',
+        roleCode: nextRole,
+        roleLabel: STAFF_ROLE_LABEL_MAP[nextRole] || nextRole,
+        branch: 'Mamprobi Circuit',
+        isActive: nextActive,
+        lastActive: nowIso,
+      };
+      broadcastSseEvent('user_updated', userOut);
+      res.json({ user: userOut });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to update staff role.' });
+    }
   });
 
   // --- Biometric Fingerprint Devices, Enrollment & Automated Check-In ---

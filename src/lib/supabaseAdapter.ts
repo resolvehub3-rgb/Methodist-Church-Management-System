@@ -1826,8 +1826,82 @@ export const supabaseApi = {
     };
   },
 
-  async inviteUser(_payload: Record<string, unknown>) {
-    throw new Error('Public account creation is permanently locked. To add staff, create them directly inside Supabase Dashboard → Authentication → Users.');
+  async inviteUser(payload: Record<string, unknown>) {
+    const sb = requireClient();
+    const { data: sessionData } = await sb.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      throw new Error('Please sign in as an administrator before adding staff.');
+    }
+
+    const res = await fetch('/api/users', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(typeof body?.error === 'string' ? body.error : `Unable to add staff member (${res.status}).`);
+    }
+
+    cachedStore = null;
+    const store = await loadSupabaseStore();
+    return {
+      user: body.user as AdminUser | undefined,
+      invitedByEmail: Boolean(body.invitedByEmail),
+      store,
+    };
+  },
+
+  async updateUser(userId: string, payload: { roleCode?: UserRoleCode; isActive?: boolean; fullName?: string; phone?: string }) {
+    const sb = requireClient();
+    const ctx = await getWorkspaceContext();
+    const { data: sessionData } = await sb.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+
+    if (accessToken) {
+      const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        cachedContext = null;
+        cachedStore = null;
+        return { store: await loadSupabaseStore() };
+      }
+      const body = await res.json().catch(() => ({}));
+      // Only fall back to direct RLS update when server lacks service role / returns 503
+      if (res.status !== 503 && res.status !== 404) {
+        throw new Error(typeof body?.error === 'string' ? body.error : 'Unable to update staff member.');
+      }
+    }
+
+    // Direct Supabase RLS fallback (works when admin RLS policy is installed)
+    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (payload.roleCode) updates.role_code = payload.roleCode;
+    if (typeof payload.isActive === 'boolean') updates.is_active = payload.isActive;
+    if (payload.fullName) updates.full_name = payload.fullName.trim();
+    if (typeof payload.phone === 'string') updates.phone = payload.phone.trim() || null;
+
+    const { error } = await sb
+      .from('profiles')
+      .update(updates)
+      .eq('id', userId)
+      .eq('church_id', ctx.churchId);
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    cachedContext = null;
+    cachedStore = null;
+    return { store: await loadSupabaseStore() };
   },
 
   async createAttendanceSession(payload: {
@@ -2082,6 +2156,8 @@ export function subscribeToSupabaseRealtime(onUpdate: () => void): () => void {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'biometric_enrollments' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_device_events' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_role_assignments' }, onUpdate)
     .subscribe();
 
   return () => {

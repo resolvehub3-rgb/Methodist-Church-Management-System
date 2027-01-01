@@ -1331,33 +1331,99 @@ export async function manageFinanceStaff(
   const sb = requireClient();
   const ctx = await getFinanceContext();
   assertPerm(ctx, 'finance:staff_manage', 'manage finance staff accounts');
+  const nowIso = new Date().toISOString();
 
   if (action === 'invite') {
-    const { error } = await sb.from('finance_role_assignments').insert({
-      church_id: ctx.churchId,
-      full_name: payload.fullName?.trim() || '',
-      email: payload.email?.trim().toLowerCase() || '',
-      phone: payload.phone?.trim() || null,
-      finance_role: payload.financeRole || 'cashier',
-      custom_permissions: payload.customPermissions ?? [],
-      status: 'Invited',
-      invited_by: ctx.userId,
-    });
+    const cleanEmail = payload.email?.trim().toLowerCase() || '';
+    const cleanName = payload.fullName?.trim() || '';
+    if (!cleanName || !cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Valid full name and email address are required.');
+    }
+    const role: FinanceRoleCode = payload.financeRole || 'cashier';
+
+    // Link automatically if this staff member already has a church profile
+    const { data: matchedProfile } = await sb
+      .from('profiles')
+      .select('id, role_code')
+      .eq('church_id', ctx.churchId)
+      .ilike('email', cleanEmail)
+      .maybeSingle();
+
+    const { error } = await sb.from('finance_role_assignments').upsert(
+      {
+        church_id: ctx.churchId,
+        user_id: matchedProfile?.id ?? null,
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: payload.phone?.trim() || null,
+        finance_role: role,
+        custom_permissions: payload.customPermissions ?? [],
+        status: matchedProfile?.id ? 'Active' : 'Active',
+        invited_by: ctx.userId,
+        updated_at: nowIso,
+      },
+      { onConflict: 'church_id,email' },
+    );
     if (error) throw new Error(error.message);
-    await appendFinanceAudit(ctx, 'INVITED_FINANCE_STAFF', 'finance_role_assignment', payload.email, `Invited ${payload.email} as ${payload.financeRole}`);
+
+    // Sync profile role_code if they exist and aren't a church/super admin
+    if (matchedProfile?.id && !['super_admin', 'church_admin'].includes(matchedProfile.role_code)) {
+      await sb
+        .from('profiles')
+        .update({ role_code: role, is_active: true, updated_at: nowIso })
+        .eq('id', matchedProfile.id)
+        .eq('church_id', ctx.churchId);
+    }
+
+    await appendFinanceAudit(ctx, 'INVITED_FINANCE_STAFF', 'finance_role_assignment', cleanEmail, `Assigned ${cleanName} (${cleanEmail}) as ${role}`);
   } else if (payload.id) {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    const { data: existing } = await sb
+      .from('finance_role_assignments')
+      .select('id, user_id, email, finance_role')
+      .eq('id', payload.id)
+      .eq('church_id', ctx.churchId)
+      .maybeSingle();
+    if (!existing) throw new Error('Staff assignment not found.');
+
+    const updates: Record<string, unknown> = { updated_at: nowIso };
     if (action === 'update') {
       if (payload.financeRole) updates.finance_role = payload.financeRole;
       if (payload.customPermissions) updates.custom_permissions = payload.customPermissions;
       if (payload.fullName) updates.full_name = payload.fullName.trim();
-    } else if (action === 'suspend') updates.status = 'Suspended';
-    else if (action === 'reactivate') updates.status = 'Active';
-    else if (action === 'revoke') updates.status = 'Revoked';
+      if (payload.phone !== undefined) updates.phone = payload.phone.trim() || null;
+    } else if (action === 'suspend') {
+      updates.status = 'Suspended';
+    } else if (action === 'reactivate') {
+      updates.status = 'Active';
+    } else if (action === 'revoke') {
+      updates.status = 'Revoked';
+    }
 
-    const { error } = await sb.from('finance_role_assignments').update(updates).eq('id', payload.id).eq('church_id', ctx.churchId);
+    const { error } = await sb
+      .from('finance_role_assignments')
+      .update(updates)
+      .eq('id', payload.id)
+      .eq('church_id', ctx.churchId);
     if (error) throw new Error(error.message);
-    await appendFinanceAudit(ctx, `FINANCE_STAFF_${action.toUpperCase()}`, 'finance_role_assignment', payload.id, `Staff access updated (${action})`);
+
+    // Keep linked non-admin profile role synced in real time
+    if (action === 'update' && payload.financeRole && existing.user_id) {
+      const { data: prof } = await sb
+        .from('profiles')
+        .select('id, role_code')
+        .eq('id', existing.user_id)
+        .eq('church_id', ctx.churchId)
+        .maybeSingle();
+      if (prof && !['super_admin', 'church_admin'].includes(prof.role_code)) {
+        await sb
+          .from('profiles')
+          .update({ role_code: payload.financeRole, updated_at: nowIso })
+          .eq('id', prof.id)
+          .eq('church_id', ctx.churchId);
+      }
+    }
+
+    await appendFinanceAudit(ctx, `FINANCE_STAFF_${action.toUpperCase()}`, 'finance_role_assignment', payload.id, `Staff access updated (${action}${payload.financeRole ? `: ${payload.financeRole}` : ''})`);
   }
 
   return loadFinanceWorkspaceFromSupabase();

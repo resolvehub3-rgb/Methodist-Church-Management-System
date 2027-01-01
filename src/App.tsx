@@ -601,7 +601,12 @@ export default function App() {
                 setStore((await runAction('Updating profile...', () => api.updateProfile(p))).store);
               }}
               onInviteUser={async (p) => {
-                setStore((await runAction('Adding administrator...', () => api.inviteUser(p))).store);
+                const res = await runAction('Adding staff member...', () => api.inviteUser(p));
+                setStore(res.store);
+                return { invitedByEmail: res.invitedByEmail };
+              }}
+              onUpdateUser={async (userId, p) => {
+                setStore((await runAction('Updating staff role...', () => api.updateUser(userId, p))).store);
               }}
               onNotify={notify}
             />

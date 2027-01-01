@@ -14,7 +14,8 @@ interface SettingsViewProps {
   onUpdateSettings: (payload: Record<string, unknown>) => Promise<void>;
   onAddBranch: (payload: Record<string, unknown>) => Promise<void>;
   onUpdateProfile: (payload: Record<string, unknown>) => Promise<void>;
-  onInviteUser: (payload: Record<string, unknown>) => Promise<void>;
+  onInviteUser: (payload: Record<string, unknown>) => Promise<{ invitedByEmail?: boolean } | void>;
+  onUpdateUser?: (userId: string, payload: { roleCode?: UserRoleCode; isActive?: boolean }) => Promise<void>;
   onNotify: (msg: string, variant?: 'success' | 'error' | 'info') => void;
 }
 
@@ -24,6 +25,7 @@ export function SettingsView({
   onAddBranch: _onAddBranch,
   onUpdateProfile,
   onInviteUser,
+  onUpdateUser,
   onNotify,
 }: SettingsViewProps) {
   const [tab, setTab] = useState<'church' | 'profile' | 'users' | 'audit'>('church');
@@ -44,10 +46,12 @@ export function SettingsView({
   const [invName, setInvName] = useState('');
   const [invEmail, setInvEmail] = useState('');
   const [invPhone, setInvPhone] = useState('');
+  const [invPassword, setInvPassword] = useState('');
   const [invRole, setInvRole] = useState<UserRoleCode>('finance_officer');
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingInvite, setSavingInvite] = useState(false);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
 
   const handleSaveChurch = async (e: FormEvent) => {
     e.preventDefault();
@@ -87,25 +91,56 @@ export function SettingsView({
 
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
-    if (!invName.trim() || !invEmail.trim() || !invPhone.trim()) return;
+    if (!invName.trim() || !invEmail.trim()) return;
+    if (invPassword.trim() && invPassword.trim().length < 8) {
+      onNotify('Temporary password must be at least 8 characters long.', 'error');
+      return;
+    }
     setSavingInvite(true);
     try {
-      await onInviteUser({
+      const res = await onInviteUser({
         fullName: invName.trim(),
-        email: invEmail.trim(),
+        email: invEmail.trim().toLowerCase(),
         phone: invPhone.trim(),
         roleCode: invRole,
         roleLabel: ROLE_LABELS[invRole],
         branch: 'Mamprobi Circuit',
+        password: invPassword.trim() || undefined,
       });
       setInvName('');
       setInvEmail('');
       setInvPhone('');
-      onNotify('Administrator account added.', 'success');
+      setInvPassword('');
+      onNotify(
+        res && res.invitedByEmail
+          ? `Invitation email sent and ${ROLE_LABELS[invRole]} role assigned.`
+          : `Staff account saved and assigned as ${ROLE_LABELS[invRole]}.`,
+        'success',
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unable to add administrator.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Unable to add staff member.', 'error');
     } finally {
       setSavingInvite(false);
+    }
+  };
+
+  const handleUpdateStaff = async (userId: string, payload: { roleCode?: UserRoleCode; isActive?: boolean }) => {
+    if (!onUpdateUser) return;
+    setUpdatingUserId(userId);
+    try {
+      await onUpdateUser(userId, payload);
+      onNotify(
+        payload.roleCode
+          ? `Role updated to ${ROLE_LABELS[payload.roleCode]}.`
+          : payload.isActive
+            ? 'Staff account reactivated.'
+            : 'Staff account suspended.',
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to update staff member.', 'error');
+    } finally {
+      setUpdatingUserId(null);
     }
   };
 
@@ -229,36 +264,79 @@ export function SettingsView({
               {store.users.length === 0 ? (
                 <p className="text-xs text-[#777381] py-4">No staff accounts configured yet.</p>
               ) : (
-                store.users.map((u) => (
-                  <div key={u.id} className="py-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar src={u.avatarUrl} name={u.fullName} sizeClass="w-9 h-9" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#292333] truncate">{u.fullName}</div>
-                        <div className="text-xs text-[#777381] truncate">{u.email}</div>
+                store.users.map((u) => {
+                  const isSelf = u.id === store.currentUser.id;
+                  const canManage = Boolean(onUpdateUser) && ['super_admin', 'church_admin'].includes(store.currentUser.roleCode);
+                  return (
+                    <div key={u.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Avatar src={u.avatarUrl} name={u.fullName} sizeClass="w-9 h-9" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-[#292333] truncate">{u.fullName}</span>
+                            {!u.isActive && (
+                              <span className="text-[10.5px] font-bold text-[#B91C1C]">Suspended</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#777381] truncate">{u.email}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                        {canManage && !isSelf ? (
+                          <>
+                            <select
+                              aria-label={`Change role for ${u.fullName}`}
+                              disabled={updatingUserId === u.id}
+                              value={u.roleCode}
+                              onChange={(e) => void handleUpdateStaff(u.id, { roleCode: e.target.value as UserRoleCode })}
+                              className="h-8 px-2.5 rounded-lg border border-[#E8E4ED] bg-white text-xs font-semibold text-[#35145E] disabled:opacity-50"
+                            >
+                              {Object.entries(ROLE_LABELS).map(([k, label]) => (
+                                <option key={k} value={k}>{label}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={updatingUserId === u.id}
+                              onClick={() => void handleUpdateStaff(u.id, { isActive: !u.isActive })}
+                              className={`h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                                u.isActive
+                                  ? 'border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2]'
+                                  : 'border-[#BBF7D0] text-[#15803D] hover:bg-[#F0FDF4]'
+                              }`}
+                            >
+                              {u.isActive ? 'Suspend' : 'Activate'}
+                            </button>
+                          </>
+                        ) : (
+                          <div className="text-right">
+                            <div className="text-xs font-semibold text-[#4D2380]">{u.roleLabel}</div>
+                            <div className="text-[11px] text-[#777381]">{(ROLE_PERMISSIONS[u.roleCode] ?? []).slice(0, 3).join(', ')}</div>
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs font-semibold text-[#4D2380]">{u.roleLabel}</div>
-                      <div className="text-[11px] text-[#777381]">{(ROLE_PERMISSIONS[u.roleCode] ?? []).slice(0, 3).join(', ')}</div>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
 
-          <form onSubmit={handleInvite} className="lg:col-span-5 bg-white rounded-2xl border border-[#E8E4ED] p-6 space-y-3">
-            <h2 className="font-display text-base font-bold text-[#35145E]">Add Administrator</h2>
+          <form onSubmit={handleInvite} className="lg:col-span-5 bg-white rounded-2xl border border-[#E8E4ED] p-6 space-y-3 h-fit">
+            <h2 className="font-display text-base font-bold text-[#35145E]">Add Staff &amp; Assign Role</h2>
+            <p className="text-xs text-[#777381]">
+              Provide a temporary password for instant sign-in, or leave it blank to send an email invite.
+            </p>
             <input required value={invName} onChange={(e) => setInvName(e.target.value)} placeholder="Full Name" className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <input required type="email" value={invEmail} onChange={(e) => setInvEmail(e.target.value)} placeholder="Email Address" className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
-            <input required value={invPhone} onChange={(e) => setInvPhone(e.target.value)} placeholder="Phone Number" className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
+            <input value={invPhone} onChange={(e) => setInvPhone(e.target.value)} placeholder="Phone Number (optional)" className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
+            <input type="password" value={invPassword} onChange={(e) => setInvPassword(e.target.value)} placeholder="Temporary Password (min 8 chars, optional)" minLength={8} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] text-sm" />
             <select value={invRole} onChange={(e) => setInvRole(e.target.value as UserRoleCode)} className="w-full h-10 px-3 rounded-xl border border-[#E8E4ED] bg-white text-sm">
               {Object.entries(ROLE_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
-            <button type="submit" disabled={savingInvite} className="w-full inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold">
+            <button type="submit" disabled={savingInvite} className="w-full inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-[#35145E] hover:bg-[#4D2380] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer">
               {savingInvite && <Loader2 className="w-4 h-4 animate-spin text-[#E8BD43]" />}
-              <span>{savingInvite ? 'Adding...' : 'Add User'}</span>
+              <span>{savingInvite ? 'Adding Staff...' : 'Add Staff Member'}</span>
             </button>
           </form>
         </div>

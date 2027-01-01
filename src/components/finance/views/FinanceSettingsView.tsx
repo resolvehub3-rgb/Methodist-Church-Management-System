@@ -133,13 +133,21 @@ export function FinanceSettingsView({
   };
 
   const handleStaffAction = async (
-    action: 'suspend' | 'reactivate' | 'revoke',
+    action: 'update' | 'suspend' | 'reactivate' | 'revoke',
     id: string,
+    financeRole?: FinanceRoleCode,
   ) => {
     setBusyStaff(true);
     try {
-      await onManageStaff(action, { id });
-      onNotify(`Staff account updated (${action}).`, 'success');
+      await onManageStaff(action, { id, financeRole });
+      onNotify(
+        action === 'update' && financeRole
+          ? `Role updated to ${FINANCE_ROLE_LABELS[financeRole]}.`
+          : action === 'reactivate'
+            ? 'Finance staff account activated.'
+            : `Staff account updated (${action}).`,
+        'success',
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to update staff account.', 'error');
     } finally {
@@ -404,13 +412,39 @@ export function FinanceSettingsView({
                   <tr key={s.id}>
                     <td className="py-3 px-4 font-semibold text-[#013C12] dark:text-white">{s.fullName}</td>
                     <td className="py-3 px-4 text-[#4B6352] dark:text-[#B9D6C0]">{s.email}</td>
-                    <td className="py-3 px-4 font-semibold text-[#024D18] dark:text-[#12C80D]">
-                      {FINANCE_ROLE_LABELS[s.financeRole]}
+                    <td className="py-3 px-4">
+                      {canStaff ? (
+                        <select
+                          aria-label={`Change finance role for ${s.fullName}`}
+                          disabled={busyStaff}
+                          value={s.financeRole}
+                          onChange={(e) => void handleStaffAction('update', s.id, e.target.value as FinanceRoleCode)}
+                          className="h-8 px-2.5 rounded-lg border border-[#CBE0CF] dark:border-[#24432C] bg-white dark:bg-[#0D1C12] text-xs font-semibold text-[#024D18] dark:text-[#12C80D] disabled:opacity-50"
+                        >
+                          {ROLE_CODES.map((rc) => (
+                            <option key={rc} value={rc}>{FINANCE_ROLE_LABELS[rc]}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="font-semibold text-[#024D18] dark:text-[#12C80D]">
+                          {FINANCE_ROLE_LABELS[s.financeRole]}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4"><FinanceStatusText status={s.status} /></td>
                     {canStaff && (
-                      <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                        {s.status === 'Active' || s.status === 'Invited' ? (
+                      <td className="py-3 px-4 text-right space-x-2.5 whitespace-nowrap">
+                        {(s.status === 'Invited' || s.status === 'Suspended') && (
+                          <button
+                            type="button"
+                            disabled={busyStaff}
+                            onClick={() => handleStaffAction('reactivate', s.id)}
+                            className="text-[#024D18] dark:text-[#12C80D] font-semibold hover:underline cursor-pointer"
+                          >
+                            {s.status === 'Invited' ? 'Activate' : 'Reactivate'}
+                          </button>
+                        )}
+                        {s.status === 'Active' && (
                           <button
                             type="button"
                             disabled={busyStaff}
@@ -419,16 +453,7 @@ export function FinanceSettingsView({
                           >
                             Suspend
                           </button>
-                        ) : s.status === 'Suspended' ? (
-                          <button
-                            type="button"
-                            disabled={busyStaff}
-                            onClick={() => handleStaffAction('reactivate', s.id)}
-                            className="text-[#024D18] dark:text-[#12C80D] font-semibold hover:underline cursor-pointer"
-                          >
-                            Reactivate
-                          </button>
-                        ) : null}
+                        )}
                         {s.status !== 'Revoked' && (
                           <button
                             type="button"

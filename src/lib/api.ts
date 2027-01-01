@@ -240,7 +240,11 @@ export const api = {
   inviteUser: (payload: Record<string, unknown>) =>
     isSupabaseConfigured
       ? supabaseApi.inviteUser(payload)
-      : request<{ store: GraceHubStore }>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+      : request<{ store: GraceHubStore; invitedByEmail?: boolean }>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (userId: string, payload: { roleCode?: import('../types/gracehub').UserRoleCode; isActive?: boolean; fullName?: string; phone?: string }) =>
+    isSupabaseConfigured
+      ? supabaseApi.updateUser(userId, payload)
+      : request<{ store: GraceHubStore }>(`/api/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
 
   // --- Biometric Attendance & Sessions ---
   createAttendanceSession: (payload: {

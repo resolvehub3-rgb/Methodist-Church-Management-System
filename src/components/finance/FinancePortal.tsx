@@ -8,6 +8,7 @@ import type {
 import { FINANCE_ROLE_LABELS } from '../../types/finance';
 import type { AdminUser, Member, Pledge } from '../../types/gracehub';
 import { financeApi } from '../../lib/financeApi';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { createEmptyFinanceWorkspace } from '../../utils/financeEngine';
 import { FinanceDashboardView } from './FinanceDashboardView';
 import { FinancePortalShell } from './FinancePortalShell';
@@ -110,6 +111,28 @@ export function FinancePortal({
 
   useEffect(() => {
     void loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    let timer: number | null = null;
+    const scheduleReload = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void loadWorkspace();
+      }, 250);
+    };
+    const channel = supabase
+      .channel('nazareth-finance-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_role_assignments' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleReload)
+      .subscribe();
+
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      supabase?.removeChannel(channel);
+    };
   }, [loadWorkspace]);
 
   const handleChangeTheme = async (theme: FinanceThemePreference) => {
