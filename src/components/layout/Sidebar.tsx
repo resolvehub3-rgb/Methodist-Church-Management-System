@@ -59,11 +59,11 @@ export function GraceHubLogo({ compact = false }: { compact?: boolean }) {
         className="w-11 h-11 object-contain shrink-0"
       />
       {!compact && (
-        <div className="min-w-0 leading-none">
-          <div className="font-serif text-[23px] font-semibold tracking-tight text-white">
+        <div className="min-w-0 leading-tight">
+          <div className="font-display text-[21px] font-extrabold tracking-tight text-white">
             Nazareth
           </div>
-          <div className="text-[9.5px] font-semibold tracking-[0.18em] text-[#D8C6EF] mt-1">
+          <div className="text-[11px] font-bold tracking-[0.12em] text-[#E8BD43] mt-0.5 whitespace-nowrap">
             CHURCH SYSTEM
           </div>
         </div>
