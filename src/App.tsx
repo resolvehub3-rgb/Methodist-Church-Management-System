@@ -24,6 +24,7 @@ import { api, subscribeToRealtime, type BiometricKioskEventPayload } from './lib
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { clearSupabaseCache, NeedsChurchSetupError } from './lib/supabaseAdapter';
 import { getMinistryOptions } from './data/ministries';
+import { canAccessAdminPortal, isFinanceOnlyRole } from './types/finance';
 import type { GraceHubStore, Member, MemberStatus, NavSection } from './types/gracehub';
 import { computeDashboardKPIs } from './utils/analytics';
 
@@ -147,6 +148,7 @@ export default function App() {
         clearSupabaseCache();
         setStore(null);
         setNeedsChurchSetup(false);
+        setFinanceOpen(false);
       }
     });
 
@@ -189,17 +191,38 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [activeSection]);
 
+  const currentRoleCode = store?.currentUser.roleCode;
+  const isFinanceOnlyUser = Boolean(currentRoleCode && isFinanceOnlyRole(currentRoleCode));
+  const isAdminUser = Boolean(currentRoleCode && canAccessAdminPortal(currentRoleCode));
+
+  useEffect(() => {
+    if (isFinanceOnlyUser && typeof window !== 'undefined') {
+      if (!window.location.pathname.startsWith('/finance')) {
+        window.history.replaceState({}, '', '/finance');
+      }
+      setFinanceOpen(true);
+    }
+  }, [isFinanceOnlyUser]);
+
   useEffect(() => {
     const onPopState = () => {
+      if (isFinanceOnlyUser) {
+        if (!window.location.pathname.startsWith('/finance')) {
+          window.history.replaceState({}, '', '/finance');
+        }
+        setFinanceOpen(true);
+        return;
+      }
       setFinanceOpen(window.location.pathname.startsWith('/finance'));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [isFinanceOnlyUser]);
 
   // Global Cmd/Ctrl + K shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isFinanceOnlyUser || financeOpen) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
@@ -207,7 +230,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isFinanceOnlyUser, financeOpen]);
 
   const handleToggleSidebar = () => {
     if (window.innerWidth < 1024) {
@@ -218,6 +241,12 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setFinanceOpen(false);
+    setSearchOpen(false);
+    setActiveSection('dashboard');
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/finance')) {
+      window.history.replaceState({}, '', '/');
+    }
     if (isSupabaseConfigured && supabase) {
       clearSupabaseCache();
       await supabase.auth.signOut();
@@ -257,7 +286,7 @@ export default function App() {
             setSignedOut(false);
           }}
           onAuthenticated={() => {
-            setLoaderLabel('Loading dashboard...');
+            setLoaderLabel('Loading Nazareth...');
             setBootSpinning(true);
             setSignedOut(false);
             setHasSession(true);
@@ -292,7 +321,7 @@ export default function App() {
   }
 
   if (!store) {
-    return <ChurchLogoLoader fullScreen label="Loading dashboard..." />;
+    return <ChurchLogoLoader fullScreen label="Loading Nazareth..." />;
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -329,7 +358,7 @@ export default function App() {
     setFinanceOpen(false);
   };
 
-  if (financeOpen) {
+  if (financeOpen || isFinanceOnlyUser) {
     return (
       <>
         <FinancePortal
@@ -337,7 +366,8 @@ export default function App() {
           members={store.members}
           pledges={store.pledges}
           departments={getMinistryOptions(store.ministries)}
-          onBackToNazareth={closeFinancePortal}
+          onBackToNazareth={isFinanceOnlyUser ? undefined : closeFinancePortal}
+          onSignOut={handleSignOut}
           onNotify={notify}
         />
         <ToastStack
@@ -361,7 +391,7 @@ export default function App() {
         prayerRequestsCount={kpis.activePrayerRequestsCount}
         currentUser={store.currentUser}
         onSignOut={handleSignOut}
-        onOpenFinancePortal={openFinancePortal}
+        onOpenFinancePortal={isAdminUser ? openFinancePortal : undefined}
       />
 
       <div className={`min-h-screen flex flex-col transition-[padding-left] duration-200 ${sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-[244px]'}`}>

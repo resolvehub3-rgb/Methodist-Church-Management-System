@@ -615,6 +615,23 @@ export function hasFinancePermission(
   return permissions.includes(required);
 }
 
+export const FINANCE_ONLY_ROLES: readonly string[] = [
+  'finance_officer',
+  'finance_manager',
+  'accountant',
+  'cashier',
+  'treasurer',
+  'auditor',
+];
+
+export function isFinanceOnlyRole(roleCode: string | null | undefined): boolean {
+  return typeof roleCode === 'string' && FINANCE_ONLY_ROLES.includes(roleCode);
+}
+
+export function canAccessAdminPortal(roleCode: string | null | undefined): boolean {
+  return roleCode === 'super_admin' || roleCode === 'church_admin';
+}
+
 export function resolveFinancePermissionsForUser(
   systemRole: string,
   financeRole?: FinanceRoleCode | null,

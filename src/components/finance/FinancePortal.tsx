@@ -32,7 +32,8 @@ interface FinancePortalProps {
   members: readonly Member[];
   pledges: readonly Pledge[];
   departments: readonly string[];
-  onBackToNazareth: () => void;
+  onBackToNazareth?: () => void;
+  onSignOut?: () => void;
   onNotify: (msg: string, variant?: 'success' | 'error' | 'info') => void;
 }
 
@@ -42,13 +43,14 @@ export function FinancePortal({
   pledges,
   departments,
   onBackToNazareth,
+  onSignOut,
   onNotify,
 }: FinancePortalProps) {
   const themeStorageKey = `nazareth_finance_theme:${currentUser.id || currentUser.email || 'default'}`;
 
   const [activeSection, setActiveSection] = useState<FinanceNavSection>('dashboard');
   const [data, setData] = useState<FinanceWorkspaceData>(() =>
-    createEmptyFinanceWorkspace(currentUser.roleLabel || 'church_admin', true),
+    createEmptyFinanceWorkspace(currentUser.roleCode || 'church_admin', true),
   );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -175,6 +177,7 @@ export function FinancePortal({
       currentUser={currentUser}
       roleLabel={roleLabel}
       onBackToNazareth={onBackToNazareth}
+      onSignOut={onSignOut}
       isDarkResolved={isDarkResolved}
     >
       {/* Schema Setup Banner (only if Supabase tables haven't been created yet) */}

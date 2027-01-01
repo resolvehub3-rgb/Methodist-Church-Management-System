@@ -11,6 +11,7 @@ import {
   FolderKanban,
   Landmark,
   LayoutGrid,
+  LogOut,
   Menu,
   Monitor,
   Moon,
@@ -34,7 +35,8 @@ interface FinancePortalShellProps {
   pendingApprovalsCount: number;
   currentUser: AdminUser;
   roleLabel: string;
-  onBackToNazareth: () => void;
+  onBackToNazareth?: () => void;
+  onSignOut?: () => void;
   isDarkResolved: boolean;
   children: ReactNode;
 }
@@ -69,6 +71,7 @@ export function FinancePortalShell({
   currentUser,
   roleLabel,
   onBackToNazareth,
+  onSignOut,
   isDarkResolved,
   children,
 }: FinancePortalShellProps) {
@@ -170,14 +173,27 @@ export function FinancePortalShell({
           &ldquo;Stewardship for a Greater Church&rdquo;
         </p>
 
-        <button
-          type="button"
-          onClick={onBackToNazareth}
-          className="w-full h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Nazareth Main
-        </button>
+        {onBackToNazareth && (
+          <button
+            type="button"
+            onClick={onBackToNazareth}
+            className="w-full h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Nazareth Main
+          </button>
+        )}
+
+        {onSignOut && (
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="w-full h-9 rounded-xl bg-white/10 hover:bg-[#DC2626]/25 border border-white/10 hover:border-[#F87171]/40 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        )}
       </div>
     </div>
   );

@@ -19,7 +19,15 @@ import {
   validateJournalLines,
   validateMigrationCsv,
 } from './financeEngine';
-import type { FinanceAccount, FinanceExpenseRequest, FinanceFund, FinanceIncomeRecord, FinanceJournalEntry } from '../types/finance';
+import {
+  canAccessAdminPortal,
+  isFinanceOnlyRole,
+  type FinanceAccount,
+  type FinanceExpenseRequest,
+  type FinanceFund,
+  type FinanceIncomeRecord,
+  type FinanceJournalEntry,
+} from '../types/finance';
 
 test('exact integer pesewas conversion prevents floating-point drift', () => {
   assert.equal(toPesewas('100.10'), 10010);
@@ -232,4 +240,28 @@ test('CSV migration validator catches bad dates, amounts, and duplicate referenc
   // Formula injection neutralized on CSV export
   const out = buildCsvContent(['Note'], [['=SUM(A1:A2)']]);
   assert.ok(out.includes("'=SUM(A1:A2)"));
+});
+
+test('finance-only roles are strictly isolated to the Finance Portal', () => {
+  const financeRoles = [
+    'finance_officer',
+    'finance_manager',
+    'accountant',
+    'cashier',
+    'treasurer',
+    'auditor',
+  ];
+  for (const role of financeRoles) {
+    assert.equal(isFinanceOnlyRole(role), true, `${role} should be finance-only`);
+    assert.equal(canAccessAdminPortal(role), false, `${role} must not access admin portal`);
+  }
+
+  assert.equal(isFinanceOnlyRole('super_admin'), false);
+  assert.equal(canAccessAdminPortal('super_admin'), true);
+  assert.equal(isFinanceOnlyRole('church_admin'), false);
+  assert.equal(canAccessAdminPortal('church_admin'), true);
+
+  assert.equal(isFinanceOnlyRole('pastor'), false);
+  assert.equal(canAccessAdminPortal('pastor'), false);
+  assert.equal(isFinanceOnlyRole(undefined), false);
 });
