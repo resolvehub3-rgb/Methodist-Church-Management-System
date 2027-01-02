@@ -14,6 +14,7 @@ import type {
   NotificationItem,
 } from './src/types/gracehub.ts';
 import { createFinanceRouter } from './server/financeRoutes.ts';
+import { createIntelligenceRouter } from './server/intelligenceRoutes.ts';
 
 dotenv.config();
 
@@ -2521,6 +2522,15 @@ export function createApiApp(): express.Express {
         roleCode: store.currentUser.roleCode || 'church_admin',
         email: store.currentUser.email || '',
       }),
+    }),
+  );
+
+  // --- Nazareth AI Intelligence Engine API ---
+  app.use(
+    '/api/intelligence',
+    createIntelligenceRouter({
+      dataDir: DATA_DIR,
+      getLocalStore: () => store,
     }),
   );
 

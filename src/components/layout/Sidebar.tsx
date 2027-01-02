@@ -1,6 +1,7 @@
 import {
   BarChart3,
   BookOpen,
+  Brain,
   CalendarDays,
   ClipboardCheck,
   HandHeart,
@@ -49,6 +50,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'prayer-requests', label: 'Prayer Requests', icon: HandHeart, badgeKey: 'prayer' },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'volunteers', label: 'Volunteers', icon: UserCheck },
+  { id: 'intelligence', label: 'Intelligence', icon: Brain },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 

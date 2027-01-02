@@ -12,6 +12,7 @@ export type FinanceNavSection =
   | 'receipts'
   | 'audit'
   | 'migration'
+  | 'intelligence'
   | 'settings';
 
 export type FinanceThemePreference = 'light' | 'dark' | 'system';

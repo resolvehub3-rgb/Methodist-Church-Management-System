@@ -25,8 +25,12 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { clearSupabaseCache, NeedsChurchSetupError } from './lib/supabaseAdapter';
 import { getMinistryOptions } from './data/ministries';
 import { canAccessAdminPortal, isFinanceOnlyRole } from './types/finance';
+import { canRoleAccessIntelligenceDomain } from './types/intelligence';
 import type { GraceHubStore, Member, MemberStatus, NavSection } from './types/gracehub';
 import { computeDashboardKPIs } from './utils/analytics';
+import { IntelligenceCentreView } from './components/intelligence/IntelligenceCentreView';
+import { IntelligenceSidePanel } from './components/intelligence/IntelligenceSidePanel';
+import { useIntelligence } from './hooks/useIntelligence';
 
 export default function App() {
   const isPublicDownloadPage =
@@ -57,6 +61,7 @@ export default function App() {
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [seriesModalOpen, setSeriesModalOpen] = useState(false);
   const [kioskOpen, setKioskOpen] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [latestKioskEvent, setLatestKioskEvent] = useState<BiometricKioskEventPayload | null>(null);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -194,6 +199,18 @@ export default function App() {
   const currentRoleCode = store?.currentUser.roleCode;
   const isFinanceOnlyUser = Boolean(currentRoleCode && isFinanceOnlyRole(currentRoleCode));
   const isAdminUser = Boolean(currentRoleCode && canAccessAdminPortal(currentRoleCode));
+  const canUseChurchAi = Boolean(
+    !isPublicDownloadPage &&
+      authReady &&
+      (!isSupabaseConfigured || hasSession) &&
+      !signedOut &&
+      !needsChurchSetup &&
+      store &&
+      !financeOpen &&
+      !isFinanceOnlyUser &&
+      canRoleAccessIntelligenceDomain(currentRoleCode, 'church'),
+  );
+  const churchAi = useIntelligence('church', canUseChurchAi);
 
   useEffect(() => {
     if (isFinanceOnlyUser && typeof window !== 'undefined') {
@@ -414,6 +431,8 @@ export default function App() {
           }}
           onNavigate={setActiveSection}
           onSignOut={handleSignOut}
+          onOpenIntelligence={canUseChurchAi ? () => setAiPanelOpen(true) : undefined}
+          intelligenceAlertsCount={churchAi.snapshot?.openAlertsCount ?? 0}
         />
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
@@ -435,6 +454,11 @@ export default function App() {
                 setSeriesModalOpen(true);
               }}
               onNotify={notify}
+              intelligenceSnapshot={churchAi.snapshot}
+              intelligenceLoading={churchAi.loading}
+              intelligenceRefreshing={churchAi.refreshing}
+              onRefreshIntelligence={churchAi.refresh}
+              onOpenIntelligencePanel={canUseChurchAi ? () => setAiPanelOpen(true) : undefined}
             />
           )}
 
@@ -618,6 +642,19 @@ export default function App() {
             <ReportsView store={store} onNotify={notify} />
           )}
 
+          {activeSection === 'intelligence' && canUseChurchAi && (
+            <IntelligenceCentreView
+              domain="church"
+              snapshot={churchAi.snapshot}
+              loading={churchAi.loading}
+              refreshing={churchAi.refreshing}
+              onRefresh={churchAi.refresh}
+              onNavigate={(sec) => setActiveSection(sec as NavSection)}
+              onAcknowledge={churchAi.acknowledge}
+              onOpenSidePanel={() => setAiPanelOpen(true)}
+            />
+          )}
+
           {activeSection === 'settings' && (
             <SettingsView
               store={store}
@@ -683,6 +720,24 @@ export default function App() {
         latestEvent={latestKioskEvent}
         churchName={store.churchSettings.churchName || 'Nazareth'}
       />
+
+      {canUseChurchAi && (
+        <IntelligenceSidePanel
+          open={aiPanelOpen}
+          onClose={() => setAiPanelOpen(false)}
+          domain="church"
+          pageContext={activeSection}
+          snapshot={churchAi.snapshot}
+          loading={churchAi.loading}
+          refreshing={churchAi.refreshing}
+          error={churchAi.error}
+          onRefresh={churchAi.refresh}
+          onAsk={(q) => churchAi.ask(q, activeSection)}
+          onNavigate={(sec) => setActiveSection(sec as NavSection)}
+          onOpenCentre={() => setActiveSection('intelligence')}
+          onAcknowledge={churchAi.acknowledge}
+        />
+      )}
 
       <ActivityBanner label={activeStatusLabel} />
 

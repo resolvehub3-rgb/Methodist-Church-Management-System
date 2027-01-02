@@ -33,6 +33,8 @@ import {
 import { AttendanceChart } from '../charts/AttendanceChart';
 import { DonationChart } from '../charts/DonationChart';
 import { Avatar } from '../ui/Avatar';
+import { DashboardIntelligenceOverview } from '../intelligence/DashboardIntelligenceOverview';
+import type { IntelligenceAnalysisSnapshot } from '../../types/intelligence';
 
 interface DashboardViewProps {
   store: GraceHubStore;
@@ -42,6 +44,11 @@ interface DashboardViewProps {
   onOpenAddEvent: () => void;
   onPlanSermonSeries: () => void;
   onNotify: (message: string, variant?: 'success' | 'error' | 'info') => void;
+  intelligenceSnapshot?: IntelligenceAnalysisSnapshot | null;
+  intelligenceLoading?: boolean;
+  intelligenceRefreshing?: boolean;
+  onRefreshIntelligence?: () => Promise<void>;
+  onOpenIntelligencePanel?: () => void;
 }
 
 export function DashboardView({
@@ -52,6 +59,11 @@ export function DashboardView({
   onOpenAddEvent,
   onPlanSermonSeries,
   onNotify,
+  intelligenceSnapshot = null,
+  intelligenceLoading = false,
+  intelligenceRefreshing = false,
+  onRefreshIntelligence,
+  onOpenIntelligencePanel,
 }: DashboardViewProps) {
   const today = new Date().toISOString().slice(0, 10);
   const currentMonthName = getFullMonthLabel(getMonthKey(today));
@@ -141,6 +153,20 @@ export function DashboardView({
           </button>
         </div>
       </div>
+
+      {/* Integrated Church Intelligence Briefing */}
+      {onOpenIntelligencePanel && onRefreshIntelligence && (
+        <DashboardIntelligenceOverview
+          domain="church"
+          snapshot={intelligenceSnapshot}
+          loading={intelligenceLoading}
+          refreshing={intelligenceRefreshing}
+          onRefresh={onRefreshIntelligence}
+          onOpenPanel={onOpenIntelligencePanel}
+          onOpenCentre={() => onNavigate('intelligence')}
+          onNavigate={(section) => onNavigate(section as NavSection)}
+        />
+      )}
 
       {/* 4 KPI Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

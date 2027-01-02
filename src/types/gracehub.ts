@@ -9,6 +9,7 @@ export type NavSection =
   | 'prayer-requests'
   | 'reports'
   | 'volunteers'
+  | 'intelligence'
   | 'settings';
 
 export type MemberStatus = 'Active' | 'Inactive' | 'New' | 'Transferred' | 'Archived';

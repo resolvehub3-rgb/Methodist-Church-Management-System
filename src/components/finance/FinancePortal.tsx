@@ -26,6 +26,9 @@ import { ReceiptsDocumentsView } from './views/ReceiptsDocumentsView';
 import { AuditAccountabilityView } from './views/AuditAccountabilityView';
 import { DataMigrationView } from './views/DataMigrationView';
 import { FinanceSettingsView } from './views/FinanceSettingsView';
+import { IntelligenceCentreView } from '../intelligence/IntelligenceCentreView';
+import { IntelligenceSidePanel } from '../intelligence/IntelligenceSidePanel';
+import { useIntelligence } from '../../hooks/useIntelligence';
 
 interface FinancePortalProps {
   currentUser: AdminUser;
@@ -49,11 +52,13 @@ export function FinancePortal({
   const themeStorageKey = `nazareth_finance_theme:${currentUser.id || currentUser.email || 'default'}`;
 
   const [activeSection, setActiveSection] = useState<FinanceNavSection>('dashboard');
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [data, setData] = useState<FinanceWorkspaceData>(() =>
     createEmptyFinanceWorkspace(currentUser.roleCode || 'church_admin', true),
   );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const financeAi = useIntelligence('finance', true);
 
   const [themePreference, setThemePreference] = useState<FinanceThemePreference>(() => {
     try {
@@ -178,6 +183,8 @@ export function FinancePortal({
       roleLabel={roleLabel}
       onBackToNazareth={onBackToNazareth}
       onSignOut={onSignOut}
+      onOpenIntelligence={() => setAiPanelOpen(true)}
+      intelligenceAlertsCount={financeAi.snapshot?.openAlertsCount ?? 0}
       isDarkResolved={isDarkResolved}
     >
       {/* Schema Setup Banner (only if Supabase tables haven't been created yet) */}
@@ -237,6 +244,11 @@ export function FinancePortal({
               departments={departments}
               isDark={isDarkResolved}
               onNavigate={setActiveSection}
+              intelligenceSnapshot={financeAi.snapshot}
+              intelligenceLoading={financeAi.loading}
+              intelligenceRefreshing={financeAi.refreshing}
+              onRefreshIntelligence={financeAi.refresh}
+              onOpenIntelligencePanel={() => setAiPanelOpen(true)}
               onInitializeStructure={async () => {
                 try {
                   applyWorkspace(await financeApi.initializeStructure());
@@ -368,6 +380,20 @@ export function FinancePortal({
             />
           )}
 
+          {activeSection === 'intelligence' && (
+            <IntelligenceCentreView
+              domain="finance"
+              snapshot={financeAi.snapshot}
+              loading={financeAi.loading}
+              refreshing={financeAi.refreshing}
+              isDark={isDarkResolved}
+              onRefresh={financeAi.refresh}
+              onNavigate={(sec) => setActiveSection(sec as FinanceNavSection)}
+              onAcknowledge={financeAi.acknowledge}
+              onOpenSidePanel={() => setAiPanelOpen(true)}
+            />
+          )}
+
           {activeSection === 'settings' && (
             <FinanceSettingsView
               data={data}
@@ -382,6 +408,23 @@ export function FinancePortal({
           )}
         </>
       )}
+
+      <IntelligenceSidePanel
+        open={aiPanelOpen}
+        onClose={() => setAiPanelOpen(false)}
+        domain="finance"
+        pageContext={activeSection}
+        snapshot={financeAi.snapshot}
+        loading={financeAi.loading}
+        refreshing={financeAi.refreshing}
+        error={financeAi.error}
+        isDark={isDarkResolved}
+        onRefresh={financeAi.refresh}
+        onAsk={(q) => financeAi.ask(q, activeSection)}
+        onNavigate={(sec) => setActiveSection(sec as FinanceNavSection)}
+        onOpenCentre={() => setActiveSection('intelligence')}
+        onAcknowledge={financeAi.acknowledge}
+      />
     </FinancePortalShell>
   );
 }

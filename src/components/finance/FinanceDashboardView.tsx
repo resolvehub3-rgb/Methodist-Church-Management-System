@@ -34,6 +34,8 @@ import {
   MonthlyIncomeChart,
 } from './FinanceCharts';
 import { FinanceEmptyState, FinancePrimaryButton, FinanceStatusText } from './FinanceUI';
+import { DashboardIntelligenceOverview } from '../intelligence/DashboardIntelligenceOverview';
+import type { IntelligenceAnalysisSnapshot } from '../../types/intelligence';
 
 interface FinanceDashboardViewProps {
   data: FinanceWorkspaceData;
@@ -42,6 +44,11 @@ interface FinanceDashboardViewProps {
   isDark: boolean;
   onNavigate: (section: FinanceNavSection) => void;
   onInitializeStructure: () => Promise<void>;
+  intelligenceSnapshot?: IntelligenceAnalysisSnapshot | null;
+  intelligenceLoading?: boolean;
+  intelligenceRefreshing?: boolean;
+  onRefreshIntelligence?: () => Promise<void>;
+  onOpenIntelligencePanel?: () => void;
 }
 
 const PRESETS: Array<{ id: FinancePeriodPreset; label: string }> = [
@@ -61,6 +68,11 @@ export function FinanceDashboardView({
   isDark,
   onNavigate,
   onInitializeStructure,
+  intelligenceSnapshot = null,
+  intelligenceLoading = false,
+  intelligenceRefreshing = false,
+  onRefreshIntelligence,
+  onOpenIntelligencePanel,
 }: FinanceDashboardViewProps) {
   const today = getAccraToday();
   const [preset, setPreset] = useState<FinancePeriodPreset>('this_month');
@@ -189,6 +201,20 @@ export function FinanceDashboardView({
           </div>
         </div>
       </div>
+
+      {/* Integrated Financial Intelligence Briefing */}
+      {onOpenIntelligencePanel && onRefreshIntelligence && (
+        <DashboardIntelligenceOverview
+          domain="finance"
+          snapshot={intelligenceSnapshot}
+          loading={intelligenceLoading}
+          refreshing={intelligenceRefreshing}
+          onRefresh={onRefreshIntelligence}
+          onOpenPanel={onOpenIntelligencePanel}
+          onOpenCentre={() => onNavigate('intelligence')}
+          onNavigate={(section) => onNavigate(section as FinanceNavSection)}
+        />
+      )}
 
       {/* 8 KPI Cards (2 rows of 4 on desktop) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

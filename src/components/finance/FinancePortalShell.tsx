@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Brain,
   Building2,
   CheckSquare,
   FileSpreadsheet,
@@ -26,6 +27,7 @@ import {
 import type { FinanceNavSection, FinanceThemePreference } from '../../types/finance';
 import type { AdminUser } from '../../types/gracehub';
 import { Avatar } from '../ui/Avatar';
+import { IntelligenceBadgeButton } from '../intelligence/IntelligenceBadgeButton';
 
 interface FinancePortalShellProps {
   activeSection: FinanceNavSection;
@@ -37,6 +39,8 @@ interface FinancePortalShellProps {
   roleLabel: string;
   onBackToNazareth?: () => void;
   onSignOut?: () => void;
+  onOpenIntelligence?: () => void;
+  intelligenceAlertsCount?: number;
   isDarkResolved: boolean;
   children: ReactNode;
 }
@@ -59,6 +63,7 @@ const FINANCE_NAV: Array<{
   { id: 'receipts', label: 'Receipts & Documents', icon: Receipt },
   { id: 'audit', label: 'Audit & Accountability', icon: ShieldCheck },
   { id: 'migration', label: 'Data Migration', icon: Upload },
+  { id: 'intelligence', label: 'Financial Intelligence', icon: Brain },
   { id: 'settings', label: 'Finance Settings', icon: Settings },
 ];
 
@@ -72,6 +77,8 @@ export function FinancePortalShell({
   roleLabel,
   onBackToNazareth,
   onSignOut,
+  onOpenIntelligence,
+  intelligenceAlertsCount = 0,
   isDarkResolved,
   children,
 }: FinancePortalShellProps) {
@@ -277,6 +284,16 @@ export function FinancePortalShell({
                 );
               })}
             </div>
+
+            {/* Persistent AI Intelligence Button */}
+            {onOpenIntelligence && (
+              <IntelligenceBadgeButton
+                onClick={onOpenIntelligence}
+                alertsCount={intelligenceAlertsCount}
+                label="Nazareth Financial Intelligence"
+                compact
+              />
+            )}
 
             {/* Functional Approvals Notification Bell */}
             <div className="relative">

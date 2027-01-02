@@ -1747,6 +1747,171 @@ BEGIN
   END LOOP;
 END $$;
 
+-- =========================================================================
+-- NAZARETH AI INTELLIGENCE ENGINE (Additive, Idempotent, Domain-Isolated)
+-- =========================================================================
+
+CREATE OR REPLACE FUNCTION has_church_ai_access()
+RETURNS BOOLEAN
+LANGUAGE SQL
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM profiles p
+    WHERE p.id = auth.uid()
+      AND p.is_active = true
+      AND p.role_code IN (
+        'super_admin',
+        'church_admin',
+        'pastor',
+        'ministry_leader',
+        'attendance_officer',
+        'volunteer_coordinator'
+      )
+  );
+$$;
+
+-- Stored AI analysis snapshots (church vs finance strictly isolated)
+CREATE TABLE IF NOT EXISTS ai_intelligence_runs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  church_id UUID NOT NULL REFERENCES churches(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL CHECK (domain IN ('church', 'finance')),
+  triggered_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  scope_label TEXT NOT NULL,
+  reporting_period TEXT NOT NULL,
+  model_used TEXT NOT NULL,
+  ai_enhanced BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'Completed' CHECK (status IN ('Completed', 'Deterministic Fallback', 'Failed')),
+  summary TEXT NOT NULL,
+  metrics JSONB NOT NULL DEFAULT '{}'::jsonb,
+  insights JSONB NOT NULL DEFAULT '[]'::jsonb,
+  forecasts JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Insight review/acknowledgement tracking
+CREATE TABLE IF NOT EXISTS ai_intelligence_acknowledgements (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  church_id UUID NOT NULL REFERENCES churches(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL CHECK (domain IN ('church', 'finance')),
+  insight_key TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('Open', 'Acknowledged', 'Dismissed')),
+  reviewed_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  reviewed_by_name TEXT NOT NULL,
+  notes TEXT,
+  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(church_id, domain, insight_key)
+);
+
+-- Immutable AI activity & audit trail (SELECT & INSERT only)
+CREATE TABLE IF NOT EXISTS ai_intelligence_audit_logs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  church_id UUID NOT NULL REFERENCES churches(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL CHECK (domain IN ('church', 'finance')),
+  actor_id UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  action TEXT NOT NULL,
+  page_context TEXT,
+  question_summary TEXT,
+  model_used TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error_message TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_runs_lookup ON ai_intelligence_runs(church_id, domain, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_acks_lookup ON ai_intelligence_acknowledgements(church_id, domain);
+CREATE INDEX IF NOT EXISTS idx_ai_audit_lookup ON ai_intelligence_audit_logs(church_id, domain, created_at DESC);
+
+ALTER TABLE ai_intelligence_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_intelligence_acknowledgements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_intelligence_audit_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "AI read runs by domain" ON ai_intelligence_runs;
+DROP POLICY IF EXISTS "AI insert runs by domain" ON ai_intelligence_runs;
+CREATE POLICY "AI read runs by domain" ON ai_intelligence_runs FOR SELECT TO authenticated
+  USING (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_read_access())
+    )
+  );
+CREATE POLICY "AI insert runs by domain" ON ai_intelligence_runs FOR INSERT TO authenticated
+  WITH CHECK (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_read_access())
+    )
+  );
+
+DROP POLICY IF EXISTS "AI read acknowledgements by domain" ON ai_intelligence_acknowledgements;
+DROP POLICY IF EXISTS "AI manage acknowledgements by domain" ON ai_intelligence_acknowledgements;
+CREATE POLICY "AI read acknowledgements by domain" ON ai_intelligence_acknowledgements FOR SELECT TO authenticated
+  USING (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_read_access())
+    )
+  );
+CREATE POLICY "AI manage acknowledgements by domain" ON ai_intelligence_acknowledgements FOR ALL TO authenticated
+  USING (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_write_access())
+    )
+  )
+  WITH CHECK (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_write_access())
+    )
+  );
+
+DROP POLICY IF EXISTS "AI read audit logs by domain" ON ai_intelligence_audit_logs;
+DROP POLICY IF EXISTS "AI insert audit logs by domain" ON ai_intelligence_audit_logs;
+CREATE POLICY "AI read audit logs by domain" ON ai_intelligence_audit_logs FOR SELECT TO authenticated
+  USING (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_read_access())
+    )
+  );
+CREATE POLICY "AI insert audit logs by domain" ON ai_intelligence_audit_logs FOR INSERT TO authenticated
+  WITH CHECK (
+    church_id = current_user_church_id()
+    AND (
+      (domain = 'church' AND has_church_ai_access())
+      OR (domain = 'finance' AND has_finance_read_access())
+    )
+  );
+
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'ai_intelligence_runs',
+    'ai_intelligence_acknowledgements'
+  ]
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE %I', tbl);
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+    END;
+  END LOOP;
+END $$;
+
 -- Refresh PostgREST schema cache so newly added columns/tables are visible immediately
 NOTIFY pgrst, 'reload schema';
 

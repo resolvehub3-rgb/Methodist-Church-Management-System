@@ -14,6 +14,7 @@ import {
 import type { AdminUser, NavSection, NotificationItem } from '../../types/gracehub';
 import { formatRelativeTime } from '../../utils/analytics';
 import { Avatar } from '../ui/Avatar';
+import { IntelligenceBadgeButton } from '../intelligence/IntelligenceBadgeButton';
 
 interface TopbarProps {
   onToggleSidebar: () => void;
@@ -25,6 +26,8 @@ interface TopbarProps {
   onMarkNotificationRead: (id: string) => void;
   onNavigate: (section: NavSection) => void;
   onSignOut: () => void;
+  onOpenIntelligence?: () => void;
+  intelligenceAlertsCount?: number;
 }
 
 export function Topbar({
@@ -37,6 +40,8 @@ export function Topbar({
   onMarkNotificationRead,
   onNavigate,
   onSignOut,
+  onOpenIntelligence,
+  intelligenceAlertsCount = 0,
 }: TopbarProps) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -108,6 +113,15 @@ export function Topbar({
           <Plus className="w-4 h-4 text-[#E8BD43]" />
           <span className="hidden sm:inline">Add Member</span>
         </button>
+
+        {onOpenIntelligence && (
+          <IntelligenceBadgeButton
+            onClick={onOpenIntelligence}
+            alertsCount={intelligenceAlertsCount}
+            label="Nazareth Intelligence"
+            compact
+          />
+        )}
 
         {/* Notifications */}
         <div className="relative" ref={notifRef}>
