@@ -183,7 +183,16 @@ export default function App() {
         setLatestKioskEvent(payload);
       },
     );
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        scheduleRealtimeSync();
+      }
+    };
+    window.addEventListener('focus', scheduleRealtimeSync);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
+      window.removeEventListener('focus', scheduleRealtimeSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;

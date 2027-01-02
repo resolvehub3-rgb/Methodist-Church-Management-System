@@ -134,9 +134,30 @@ export function FinancePortal({
       .channel('nazareth-finance-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_role_assignments' }, scheduleReload)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_income_records' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_expense_requests' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_journal_entries' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_funds' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_budgets' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_bank_accounts' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_bank_movements' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_receipts' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_settings' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_audit_logs' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pledges' }, scheduleReload)
       .subscribe();
 
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') scheduleReload();
+    };
+    window.addEventListener('focus', scheduleReload);
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
+      window.removeEventListener('focus', scheduleReload);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (timer !== null) window.clearTimeout(timer);
       supabase?.removeChannel(channel);
     };

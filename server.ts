@@ -14,6 +14,10 @@ import type {
   NotificationItem,
 } from './src/types/gracehub.ts';
 import { createFinanceRouter } from './server/financeRoutes.ts';
+import {
+  mergeFinanceExpensesIntoExpenses,
+  mergeFinanceIncomeIntoDonations,
+} from './src/utils/financeAdminSync.ts';
 import { createIntelligenceRouter } from './server/intelligenceRoutes.ts';
 
 dotenv.config();
@@ -619,8 +623,24 @@ export function createApiApp(): express.Express {
       (process.env.VITE_SUPABASE_URL ?? '').trim().startsWith('http') &&
         (process.env.VITE_SUPABASE_ANON_KEY ?? '').trim(),
     );
+    let responseStore = store;
+    try {
+      const finPath = path.resolve(DATA_DIR, 'nazareth-finance-store.json');
+      if (fs.existsSync(finPath)) {
+        const fin = JSON.parse(fs.readFileSync(finPath, 'utf8'));
+        const incomeRows = Array.isArray(fin?.incomeRecords) ? fin.incomeRecords : [];
+        const expenseRows = Array.isArray(fin?.expenseRequests) ? fin.expenseRequests : [];
+        responseStore = {
+          ...store,
+          donations: mergeFinanceIncomeIntoDonations(store.donations, incomeRows),
+          expenses: mergeFinanceExpensesIntoExpenses(store.expenses, expenseRows),
+        };
+      }
+    } catch {
+      // Ignore missing or unreadable local finance snapshot
+    }
     res.json({
-      store,
+      store: responseStore,
       backendMode: supabaseConfigured ? 'supabase' : 'local_express_json',
       supabaseConfigured,
       supabaseEnv: {
@@ -2522,6 +2542,9 @@ export function createApiApp(): express.Express {
         roleCode: store.currentUser.roleCode || 'church_admin',
         email: store.currentUser.email || '',
       }),
+      onMutate: (eventType) => {
+        broadcastSseEvent(eventType, { timestamp: new Date().toISOString() });
+      },
     }),
   );
 

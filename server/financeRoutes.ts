@@ -26,6 +26,7 @@ import { DEFAULT_COA_TEMPLATE, DEFAULT_FUND_TEMPLATE } from '../src/utils/financ
 interface MountFinanceRoutesOptions {
   dataDir: string;
   getCurrentUser: () => { id: string; fullName: string; roleCode: string; email: string };
+  onMutate?: (eventType: string) => void;
 }
 
 function makeRef(prefix: string): string {
@@ -75,6 +76,7 @@ export function createFinanceRouter(options: MountFinanceRoutesOptions): express
     } catch {
       // ephemeral environment
     }
+    options.onMutate?.('finance_updated');
   }
 
   function addLocalAudit(action: string, entityType: string, entityId: string | undefined, notes: string): void {

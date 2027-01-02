@@ -27,6 +27,10 @@ import {
   type Volunteer,
   type VolunteerAssignment,
 } from '../types/gracehub';
+import {
+  mergeFinanceExpensesIntoExpenses,
+  mergeFinanceIncomeIntoDonations,
+} from '../utils/financeAdminSync';
 import { supabase } from './supabase';
 
 export async function getSupabaseAccessToken(): Promise<string | null> {
@@ -267,6 +271,8 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
     bioEnrollmentsRes,
     sessionsRes,
     deviceEventsRes,
+    finIncomeRes,
+    finExpensesRes,
   ] = await Promise.all([
     sb.from('churches').select('*').eq('id', churchId).maybeSingle(),
     sb.from('church_settings').select('*').eq('church_id', churchId).maybeSingle(),
@@ -296,6 +302,18 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
     sb.from('biometric_enrollments').select('*').eq('church_id', churchId).order('updated_at', { ascending: false }),
     sb.from('attendance_sessions').select('*').eq('church_id', churchId).order('service_date', { ascending: false }),
     sb.from('attendance_device_events').select('*').eq('church_id', churchId).order('received_at', { ascending: false }).limit(250),
+    sb
+      .from('finance_income_records')
+      .select('id, reference_no, legacy_donation_id, member_id, contributor_name, is_anonymous, category, payment_method, amount_pesewas, currency, transaction_date, department_name, project_name, notes, status, created_by, created_at')
+      .eq('church_id', churchId)
+      .eq('status', 'Posted')
+      .order('created_at', { ascending: false }),
+    sb
+      .from('finance_expense_requests')
+      .select('id, reference_no, title, category, payee_name, payment_method, amount_pesewas, paid_at, request_date, description, notes, status, final_approved_by_name, manager_approved_by_name, paid_by_name, created_at')
+      .eq('church_id', churchId)
+      .eq('status', 'Paid')
+      .order('created_at', { ascending: false }),
   ]);
 
   let attendanceRows: Record<string, unknown>[] = (attendanceRes.data ?? []) as Record<string, unknown>[];
@@ -540,7 +558,7 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
     };
   });
 
-  const donations: Donation[] = (donationsRes.data ?? []).map((d) => ({
+  const baseDonations: Donation[] = (donationsRes.data ?? []).map((d) => ({
     id: d.id,
     memberId: d.member_id || undefined,
     donorName: d.donor_name,
@@ -557,7 +575,11 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
     notes: d.notes || undefined,
   }));
 
-  const expenses: Expense[] = (expensesRes.data ?? []).map((e) => ({
+  const donations: Donation[] = !finIncomeRes.error && Array.isArray(finIncomeRes.data)
+    ? mergeFinanceIncomeIntoDonations(baseDonations, finIncomeRes.data)
+    : baseDonations;
+
+  const baseExpenses: Expense[] = (expensesRes.data ?? []).map((e) => ({
     id: e.id,
     title: e.title,
     category: e.category,
@@ -569,6 +591,10 @@ export async function loadSupabaseStore(): Promise<GraceHubStore> {
     notes: e.notes || undefined,
     createdAt: e.created_at,
   }));
+
+  const expenses: Expense[] = !finExpensesRes.error && Array.isArray(finExpensesRes.data)
+    ? mergeFinanceExpensesIntoExpenses(baseExpenses, finExpensesRes.data)
+    : baseExpenses;
 
   const pledges: Pledge[] = (pledgesRes.data ?? []).map((p) => ({
     id: p.id,
@@ -2148,6 +2174,16 @@ export function subscribeToSupabaseRealtime(onUpdate: () => void): () => void {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'volunteers' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'pledges' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_income_records' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_expense_requests' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_journal_entries' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_funds' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_budgets' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_bank_accounts' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_bank_movements' }, onUpdate)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_receipts' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'prayer_requests' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'services' }, onUpdate)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, onUpdate)
