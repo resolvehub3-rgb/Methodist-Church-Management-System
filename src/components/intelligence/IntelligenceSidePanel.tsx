@@ -20,6 +20,7 @@ import type {
   IntelligenceReviewStatus,
 } from '../../types/intelligence';
 import { getSeverityMeta, IntelligenceCard } from './IntelligenceCard';
+import { HighlightedSummaryText } from './HighlightedSummaryText';
 import { IntelligenceForecastChart } from './IntelligenceForecastChart';
 
 type PanelTab = 'overview' | 'alerts' | 'analysis' | 'forecasts';
@@ -162,7 +163,7 @@ export function IntelligenceSidePanel({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex justify-end sm:py-5 sm:px-4 md:py-6 md:px-5">
       {/* Subtle Backdrop */}
       <div
         className="absolute inset-0 bg-black/35 backdrop-blur-[1px]"
@@ -170,24 +171,24 @@ export function IntelligenceSidePanel({
         aria-hidden="true"
       />
 
-      {/* Right Contextual Slide-Over (Full width on mobile, 420px on desktop) */}
+      {/* Right Contextual Slide-Over (Floating panel with top/bottom breathing room on tablet/desktop) */}
       <aside
         role="dialog"
         aria-modal="true"
         aria-label="Nazareth Intelligence Panel"
-        className="relative z-10 w-full sm:w-[430px] max-w-full h-full bg-[#F7FAF7] dark:bg-[#09160E] text-[#013C12] dark:text-white shadow-2xl border-l border-[#CBE0CF] dark:border-[#24432C] flex flex-col"
+        className="relative z-10 w-full sm:w-[430px] max-w-full h-full bg-[#F7FAF7] dark:bg-[#09160E] text-[#013C12] dark:text-white shadow-2xl border-l sm:border border-[#CBE0CF] dark:border-[#24432C] sm:rounded-2xl overflow-hidden flex flex-col"
       >
         {/* Deep Forest Green Header */}
-        <div className="bg-gradient-to-r from-[#013C12] to-[#024D18] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="bg-gradient-to-r from-[#013C12] to-[#024D18] text-white px-5 py-5 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/10 border border-[#12C80D]/40 flex items-center justify-center shrink-0">
               <Brain className="w-6 h-6 text-[#12C80D]" />
             </div>
-            <div className="min-w-0 leading-tight">
-              <div className="font-display text-[17px] font-extrabold tracking-tight truncate">
+            <div className="min-w-0 space-y-1">
+              <div className="font-display text-[17px] font-extrabold tracking-tight leading-snug truncate">
                 Nazareth Intelligence
               </div>
-              <div className="text-[11.5px] text-[#C8E4CC] truncate">
+              <div className="text-[11.5px] text-[#C8E4CC] leading-snug truncate">
                 {domain === 'finance' ? 'Financial Intelligence Engine' : 'Church Intelligence Engine'}
               </div>
             </div>
@@ -287,8 +288,8 @@ export function IntelligenceSidePanel({
               {/* TAB: OVERVIEW */}
               {tab === 'overview' && snapshot && (
                 <div className="space-y-4">
-                  <div className="rounded-2xl bg-white dark:bg-[#13251A] border border-[#DCEAE0] dark:border-[#24432C] p-3.5 text-[12.5px] leading-relaxed text-[#013C12] dark:text-[#E1F1E4]">
-                    {snapshot.summary}
+                  <div className="rounded-2xl bg-white dark:bg-[#13251A] border border-[#DCEAE0] dark:border-[#24432C] p-3.5 text-[13px] font-medium leading-relaxed text-[#1D3525] dark:text-[#E1F1E4]">
+                    <HighlightedSummaryText text={snapshot.summary} />
                   </div>
 
                   <div>
@@ -463,7 +464,7 @@ export function IntelligenceSidePanel({
         </div>
 
         {/* Bottom Contextual Input Bar */}
-        <div className="bg-white dark:bg-[#0D1E13] border-t border-[#DCEAE0] dark:border-[#24432C] px-4 py-3 space-y-2.5 shrink-0">
+        <div className="bg-white dark:bg-[#0D1E13] border-t border-[#DCEAE0] dark:border-[#24432C] px-4 pt-3.5 pb-4 space-y-2.5 shrink-0">
           {askError && (
             <div className="text-[11px] text-[#B91C1C] dark:text-[#FCA5A5] flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -515,7 +516,7 @@ export function IntelligenceSidePanel({
             </div>
           </div>
 
-          <div className="pt-1 text-right text-[12px] font-serif italic text-[#024D18] dark:text-[#86EFAC] inline-flex items-center justify-end gap-1.5 w-full">
+          <div className="pt-1.5 text-right text-[12px] font-serif italic text-[#024D18] dark:text-[#86EFAC] inline-flex items-center justify-end gap-1.5 w-full">
             <span>Smart Church. Stronger Together.</span>
             <Leaf className="w-3.5 h-3.5 text-[#12C80D]" />
           </div>

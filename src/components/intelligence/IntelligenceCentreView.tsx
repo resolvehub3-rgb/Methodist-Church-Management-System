@@ -18,6 +18,7 @@ import type {
 } from '../../types/intelligence';
 import { intelligenceApi } from '../../lib/intelligenceApi';
 import { IntelligenceCard } from './IntelligenceCard';
+import { HighlightedSummaryText } from './HighlightedSummaryText';
 import { IntelligenceForecastChart } from './IntelligenceForecastChart';
 
 type CentreTab = 'insights' | 'alerts' | 'forecasts' | 'history';
@@ -147,8 +148,8 @@ export function IntelligenceCentreView({
           <div className="text-[11px] font-bold uppercase tracking-wider text-[#024D18] dark:text-[#12C80D] mb-1">
             Latest Intelligence Briefing
           </div>
-          <p className="text-sm text-[#013C12] dark:text-[#EAF6EC] leading-relaxed">
-            {snapshot.summary}
+          <p className="text-[14.5px] font-medium text-[#1D3525] dark:text-[#EAF6EC] leading-relaxed">
+            <HighlightedSummaryText text={snapshot.summary} />
           </p>
           {snapshot.providerNotice && (
             <p className="text-[11.5px] text-[#4B6352] dark:text-[#9CBBA3] mt-2">

@@ -82,14 +82,18 @@ export function IntelligenceCard({
 }: IntelligenceCardProps) {
   const [whyOpen, setWhyOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
   const meta = getSeverityMeta(insight.severity);
   const Icon = meta.icon;
 
   const handleStatus = async (status: IntelligenceReviewStatus) => {
     if (!onAcknowledge) return;
     setBusy(true);
+    setActionError('');
     try {
       await onAcknowledge(insight.key, status);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to update insight status.');
     } finally {
       setBusy(false);
     }
@@ -182,6 +186,12 @@ export function IntelligenceCard({
               </div>
             )}
           </div>
+
+          {actionError && (
+            <p className="mt-2 text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
+              {actionError}
+            </p>
+          )}
 
           {/* Expandable Explanation Drawer */}
           {whyOpen && (

@@ -83,10 +83,21 @@ function checkRateLimit(key: string, maxRequests: number, windowMs = 60_000): bo
   return true;
 }
 
+function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === 'PGRST205' || error.code === '42P01') return true;
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    msg.includes('schema cache') ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist')
+  );
+}
+
 export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions): express.Router {
   const router = express.Router();
   const localFinPath = path.resolve(options.dataDir, 'nazareth-finance-store.json');
-  const localAiHistory: IntelligenceHistoryEntry[] = [];
+  const localAiHistory: Array<{ churchId: string; entry: IntelligenceHistoryEntry }> = [];
   const localAcks = new Map<string, { status: IntelligenceReviewStatus; reviewedBy: string; reviewedAt: string }>();
 
   function loadLocalFinance(): FinanceWorkspaceData | null {
@@ -187,6 +198,7 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
     const adminSb = getSupabaseAdmin();
     const ackMap = new Map<string, { status: IntelligenceReviewStatus; reviewedBy: string; reviewedAt: string }>();
 
+    const prefix = `${caller.churchId}:${domain}:`;
     if (adminSb) {
       const { data, error } = await adminSb
         .from('ai_intelligence_acknowledgements')
@@ -201,11 +213,17 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
             reviewedAt: row.reviewed_at,
           });
         }
+      } else if (isMissingTableError(error)) {
+        for (const [k, v] of localAcks.entries()) {
+          if (k.startsWith(prefix)) {
+            ackMap.set(k.slice(prefix.length), v);
+          }
+        }
       }
     } else {
       for (const [k, v] of localAcks.entries()) {
-        if (k.startsWith(`${domain}:`)) {
-          ackMap.set(k.slice(domain.length + 1), v);
+        if (k.startsWith(prefix)) {
+          ackMap.set(k.slice(prefix.length), v);
         }
       }
     }
@@ -660,29 +678,37 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
     questionSummary?: string,
     errorMessage?: string,
   ): Promise<void> {
-    const adminSb = getSupabaseAdmin();
-    if (!adminSb) {
+    const recordLocalHistory = () => {
       localAiHistory.unshift({
-        id: `ai-hist-${crypto.randomUUID().slice(0, 8)}`,
-        domain: snapshot.domain,
-        actorName: caller.fullName,
-        actorRole: caller.roleCode,
-        action,
-        pageContext,
-        questionSummary,
-        modelUsed: snapshot.modelUsed,
-        status: snapshot.aiEnhanced ? 'Completed' : 'Deterministic Fallback',
-        summary: snapshot.summary,
-        insightsCount: snapshot.insights.length,
-        createdAt: new Date().toISOString(),
+        churchId: caller.churchId,
+        entry: {
+          id: `ai-hist-${crypto.randomUUID().slice(0, 8)}`,
+          domain: snapshot.domain,
+          actorName: caller.fullName,
+          actorRole: caller.roleCode,
+          action,
+          pageContext,
+          questionSummary,
+          modelUsed: snapshot.modelUsed,
+          status: snapshot.aiEnhanced ? 'Completed' : 'Deterministic Fallback',
+          summary: snapshot.summary,
+          insightsCount: snapshot.insights.length,
+          createdAt: new Date().toISOString(),
+        },
       });
       if (localAiHistory.length > 200) localAiHistory.length = 200;
+    };
+
+    const adminSb = getSupabaseAdmin();
+    if (!adminSb) {
+      recordLocalHistory();
       return;
     }
 
     try {
+      let missingTable = false;
       if (action === 'RUN_ANALYSIS') {
-        await adminSb.from('ai_intelligence_runs').insert({
+        const { error: runErr } = await adminSb.from('ai_intelligence_runs').insert({
           church_id: caller.churchId,
           domain: snapshot.domain,
           triggered_by: caller.userId,
@@ -698,8 +724,9 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
           insights: snapshot.insights,
           forecasts: snapshot.forecasts,
         });
+        if (isMissingTableError(runErr)) missingTable = true;
       }
-      await adminSb.from('ai_intelligence_audit_logs').insert({
+      const { error: auditErr } = await adminSb.from('ai_intelligence_audit_logs').insert({
         church_id: caller.churchId,
         domain: snapshot.domain,
         actor_id: caller.userId,
@@ -712,8 +739,10 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
         status: errorMessage ? 'Error' : snapshot.aiEnhanced ? 'Completed' : 'Deterministic Fallback',
         error_message: errorMessage ?? null,
       });
+      if (isMissingTableError(auditErr)) missingTable = true;
+      if (missingTable) recordLocalHistory();
     } catch {
-      // Never break intelligence delivery if additive AI history tables haven't been installed yet
+      recordLocalHistory();
     }
   }
 
@@ -957,6 +986,8 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
 
     const nowIso = new Date().toISOString();
     const adminSb = getSupabaseAdmin();
+    const ackKey = `${caller.churchId}:${domain}:${insightKey}`;
+    let persisted = false;
     if (adminSb) {
       const { error } = await adminSb
         .from('ai_intelligence_acknowledgements')
@@ -974,10 +1005,17 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
           { onConflict: 'church_id,domain,insight_key' },
         );
       if (error) {
-        res.status(400).json({ error: error.message });
-        return;
+        if (isMissingTableError(error)) {
+          localAcks.set(ackKey, { status, reviewedBy: caller.fullName, reviewedAt: nowIso });
+        } else {
+          res.status(400).json({ error: error.message });
+          return;
+        }
+      } else {
+        persisted = true;
       }
-      await adminSb.from('ai_intelligence_audit_logs').insert({
+
+      const { error: auditErr } = await adminSb.from('ai_intelligence_audit_logs').insert({
         church_id: caller.churchId,
         domain,
         actor_id: caller.userId,
@@ -988,8 +1026,25 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
         model_used: 'user-review',
         status: 'Completed',
       });
+      if (isMissingTableError(auditErr)) {
+        localAiHistory.unshift({
+          churchId: caller.churchId,
+          entry: {
+            id: `ai-hist-${crypto.randomUUID().slice(0, 8)}`,
+            domain,
+            actorName: caller.fullName,
+            actorRole: caller.roleCode,
+            action: `INSIGHT_${status.toUpperCase()}`,
+            questionSummary: insightKey,
+            modelUsed: 'user-review',
+            status: 'Completed',
+            createdAt: nowIso,
+          },
+        });
+        if (localAiHistory.length > 200) localAiHistory.length = 200;
+      }
     } else {
-      localAcks.set(`${domain}:${insightKey}`, { status, reviewedBy: caller.fullName, reviewedAt: nowIso });
+      localAcks.set(ackKey, { status, reviewedBy: caller.fullName, reviewedAt: nowIso });
     }
 
     // Invalidate cache so badges update cleanly
@@ -999,7 +1054,14 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
       }
     }
 
-    res.json({ ok: true, insightKey, status, reviewedBy: caller.fullName, reviewedAt: nowIso });
+    res.json({
+      ok: true,
+      insightKey,
+      status,
+      reviewedBy: caller.fullName,
+      reviewedAt: nowIso,
+      persisted,
+    });
   });
 
   // GET /api/intelligence/history?domain=church|finance
@@ -1016,7 +1078,10 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
     const adminSb = getSupabaseAdmin();
     if (!adminSb) {
       res.json({
-        entries: localAiHistory.filter((e) => e.domain === domain).slice(0, 50),
+        entries: localAiHistory
+          .filter((item) => item.churchId === caller.churchId && item.entry.domain === domain)
+          .map((item) => item.entry)
+          .slice(0, 50),
       });
       return;
     }
@@ -1069,6 +1134,14 @@ export function createIntelligenceRouter(options: MountIntelligenceRoutesOptions
           insightsCount: Array.isArray(r.insights) ? r.insights.length : 0,
           createdAt: r.created_at,
         });
+      }
+    }
+
+    if (isMissingTableError(auditRes.error) || isMissingTableError(runsRes.error)) {
+      for (const item of localAiHistory) {
+        if (item.churchId === caller.churchId && item.entry.domain === domain) {
+          entries.push(item.entry);
+        }
       }
     }
 

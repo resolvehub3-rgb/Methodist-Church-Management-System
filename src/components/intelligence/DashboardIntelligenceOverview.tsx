@@ -1,6 +1,7 @@
 import { ArrowRight, Brain, RefreshCw } from 'lucide-react';
 import type { IntelligenceAnalysisSnapshot, IntelligenceDomain } from '../../types/intelligence';
 import { getSeverityMeta } from './IntelligenceCard';
+import { HighlightedSummaryText } from './HighlightedSummaryText';
 
 interface DashboardIntelligenceOverviewProps {
   domain: IntelligenceDomain;
@@ -79,11 +80,14 @@ export function DashboardIntelligenceOverview({
       </div>
 
       <div className="p-4 sm:p-5 space-y-3">
-        <p className="text-[13px] text-[#013C12] dark:text-[#E7F4E9] leading-relaxed">
-          {snapshot?.summary ||
-            (loading
-              ? 'Gathering authorized metrics and checking for important trends...'
-              : 'No intelligence briefing loaded yet.')}
+        <p className="text-[13.5px] font-medium text-[#1D3525] dark:text-[#E7F4E9] leading-relaxed">
+          {snapshot?.summary ? (
+            <HighlightedSummaryText text={snapshot.summary} />
+          ) : loading ? (
+            'Gathering authorized metrics and checking for important trends...'
+          ) : (
+            'No intelligence briefing loaded yet.'
+          )}
         </p>
 
         {topInsights.length > 0 && (
